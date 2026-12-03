@@ -1,9 +1,9 @@
 import { createHash, createPublicKey } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import schema from '../schemas/policy.schema.json' with { type: 'json' };
 import { readBlob } from './git.mjs';
 import { validateGlob } from './glob.mjs';
+import { workspacePath } from './workspace-path.mjs';
 
 const maxBytes = 256 * 1024;
 export const repoPolicyPath = '.vstack/policy.json';
@@ -124,27 +124,18 @@ export function validatePolicy(policy) {
 }
 
 export function outsidePath(cwd, path) {
-  const actual = realpathSync(resolve(path));
-  requireOutside(cwd, actual);
-  return actual;
+  return requireOutside(cwd, path, { allowMissing: false });
 }
-export function requireOutside(cwd, actual) {
-  const rel = relative(cwd, actual);
-  if (!rel || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))) {
-    throw new Error('path must be outside the workspace');
-  }
+export function requireOutside(cwd, path, options) {
+  const { actual, inside } = workspacePath(cwd, path, options);
+  if (inside) throw new Error('path must be outside the workspace');
+  return actual;
 }
 
 export function outsideDirectory(cwd, path) {
-  // Resolve the nearest existing parent before creating directories (including junctions).
-  let parent = resolve(path);
-  while (true) {
-    try { lstatSync(parent); break; }
-    catch (error) { if (error.code !== 'ENOENT') throw error; parent = dirname(parent); }
-  }
-  requireOutside(cwd, resolve(realpathSync(parent), relative(parent, resolve(path))));
-  mkdirSync(resolve(path), { recursive: true });
-  const actual = outsidePath(cwd, path);
+  const target = requireOutside(cwd, path);
+  mkdirSync(target, { recursive: true });
+  const actual = outsidePath(cwd, target);
   if (!statSync(actual).isDirectory()) throw new Error('logs path must be a directory');
   return actual;
 }

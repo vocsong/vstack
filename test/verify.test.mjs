@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { chmodSync, copyFileSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync, rmSync, utimesSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, delimiter, join } from 'node:path';
+import { basename, delimiter, isAbsolute, join } from 'node:path';
 import childProcess, { execFileSync, spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -23,11 +23,21 @@ const policy = () => ({ version: 2, protected: [], rules: [], fallback: { id: 'f
 const task = () => ({ version: 2, id: 't', implementer: { id: 'builder', family: 'openai' }, level: 'V0',
   scope: { include: ['**'] }, criteria: [{ id: 'c', description: 'Guide updated', checks: ['lint'] }] });
 
+const withoutWindowsCwdSetting = () => Object.fromEntries(Object.entries(process.env)
+  .filter(([key]) => key.toLowerCase() !== 'nodefaultcurrentdirectoryinexepath'));
+
 function repo(ctx, basePolicy = policy()) {
   const root = mkdtempSync(join(tmpdir(), 'vstack-test-')), cwd = join(root, 'repo');
   mkdirSync(cwd);
   ctx.after(() => rmSync(root, { recursive: true, force: true }));
-  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  // Resolve independently of vstack, from the empty fixture parent before planting any files.
+  let gitExecutable = 'git';
+  if (process.platform === 'win32') {
+    const where = join(process.env.SystemRoot, 'System32', 'where.exe');
+    gitExecutable = execFileSync(where, ['git.exe'], { cwd: root, encoding: 'utf8' }).split(/\r?\n/, 1)[0];
+    assert.ok(isAbsolute(gitExecutable), 'fixture Git must be absolute');
+  }
+  const git = (...args) => execFileSync(gitExecutable, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   git('init', '-q');
   git('config', 'core.autocrlf', 'false');
   git('config', 'user.email', 'test@example.invalid');
@@ -114,9 +124,7 @@ if (process.platform === 'win32') {
     const r = repo(ctx), i = inputs(r);
     copyFileSync(join(process.env.SystemRoot, 'System32', 'hostname.exe'), join(r.cwd, 'git.exe'));
     i.candidate = r.commit('include a workspace executable');
-    const env = Object.fromEntries(Object.entries(process.env)
-      .filter(([key]) => key.toLowerCase() !== 'nodefaultcurrentdirectoryinexepath'));
-    const { code, report } = cliRun(i, 'verify', { env });
+    const { code, report } = cliRun(i, 'verify', { env: withoutWindowsCwdSetting() });
     assert.equal(code, 0, JSON.stringify(report.reasons));
     assert.match(report.runtime.git, /^git version /);
   });
@@ -507,10 +515,12 @@ test('verify forwards optional files and runner key, and refuses workspace log p
   assert.equal(code, 2);
   assert.equal(report.checks[0].status, 'PASS');
   assert.deepEqual(report.reasons.map(r => r.code), ['NOT_IMPLEMENTED']);
-  const denied = cliRun(i, 'verify', { extra: ['--logs', join(r.cwd, 'logs')] });
+  const workspaceLogs = join(r.cwd, 'logs');
+  const denied = cliRun(i, 'verify', { extra: ['--logs', workspaceLogs] });
   assert.equal(denied.code, 2);
   assert.match(denied.report.reasons[0].detail, /outside the workspace/);
   assert.equal(denied.report.checks.length, 0);
+  assert.equal(existsSync(workspaceLogs), false, 'refuse before creating logs');
 });
 
 test('stub commands, version and help use the vstack surface', () => {
