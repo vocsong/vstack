@@ -11,12 +11,13 @@ test('globs span directories and include dotfiles', () => {
   assert.equal(matchGlob('foo/b.ts', '{foo,bar}/b.ts'), true);
 });
 
-test('a slash followed by trailing globstars still requires a slash for non-dot paths', () => {
+test('a slash followed by trailing globstars requires a descendant for ordinary and dot paths', () => {
   assert.equal(matchGlob('src', 'src/**'), false);
   assert.equal(matchGlob('src/file', 'src/**'), true);
   assert.equal(matchGlob('src', '**/src/**/**'), false);
   assert.equal(matchGlob('src', '**/**'), true);
-  assert.equal(matchGlob('.src', '.src/**'), true);
+  assert.equal(matchGlob('.github', '.github/**'), false);
+  assert.equal(matchGlob('.github/workflows/ci.yml', '.github/**'), true);
 });
 
 test('reject unsafe or ambiguous glob paths', () => {

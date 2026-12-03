@@ -25,6 +25,16 @@ test('collect independent policy errors with exact locations', () => {
   }
 });
 
+test('policy validation checks every rule and fallback require reference', () => {
+  const p = policy();
+  p.rules = [{ id: 'unmatched', paths: ['other/**'], level: 'V0', require: ['lint', 'missing-rule'] }];
+  p.fallback.require = ['missing-fallback'];
+  assert.deepEqual(validatePolicy(p), [
+    { code: 'INVALID_POLICY', detail: 'rules[0].require[1]: unknown check missing-rule' },
+    { code: 'INVALID_POLICY', detail: 'fallback.require[0]: unknown check missing-fallback' },
+  ]);
+});
+
 test('v1 receives just a migration hint', () => {
   for (const validate of [validatePolicy, validateTask]) {
     const reasons = validate({ version: 1, extra: true });
@@ -46,6 +56,16 @@ test('policy keys are unique Ed25519 public PEMs, not unique PEM spellings', () 
   for (const field of ['keys[1].id', 'keys[1].publicKey', 'keys[2].roles[0]', 'keys[2].publicKey']) {
     assert.ok(errors.some(e => e.detail.startsWith(`${field}:`)), JSON.stringify(errors));
   }
+});
+
+test('schema control IDs are identical to the shipped catalogue', () => {
+  assert.deepEqual([...policySchema.$defs.check.properties.controls.items.enum].sort(), [...controlIds].sort());
+});
+
+test('duplicate check ids are rejected even when their definitions differ', () => {
+  const p = policy();
+  p.checks.push({ ...p.checks[0], timeoutMs: 2 });
+  assert.deepEqual(validatePolicy(p), [{ code: 'INVALID_POLICY', detail: 'checks[1].id: duplicate id' }]);
 });
 
 test('schema property names match runtime validation at every data object', () => {

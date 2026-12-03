@@ -20,13 +20,37 @@ function proposalsFor(policy, change) {
   if (!change) return null;
   const { base, candidate, unavailable } = Array.isArray(change.checks) ? { base: policy, candidate: change } : change;
   if (unavailable) return { unavailable };
-  const rules = p => p ? [...p.rules, p.fallback] : [];
-  return { rules: summarize(rules(base), rules(candidate)), checks: summarize(base?.checks ?? [], candidate?.checks ?? []) };
+  const proposals = {};
+  for (const section of ['rules', 'checks', 'keys']) {
+    proposals[section] = summarize(base?.[section] ?? [], candidate?.[section] ?? []);
+  }
+  const beforeGlobs = new Set(base?.protected), afterGlobs = new Set(candidate?.protected);
+  proposals.protected = {
+    added: [...afterGlobs].filter(glob => !beforeGlobs.has(glob)).sort(),
+    removed: [...beforeGlobs].filter(glob => !afterGlobs.has(glob)).sort(),
+  };
+  for (const section of ['fallback', 'independence', 'version']) {
+    const before = base?.[section] ?? null, after = candidate?.[section] ?? null;
+    if (canonicalJSON(before) !== canonicalJSON(after)) proposals[section] = { changed: true, before, after };
+  }
+  return proposals;
+}
+
+export function pathViolations(policy, paths, scope) {
+  const violations = [];
+  for (const path of paths) {
+    if (scope && (!any(path, scope.include) || any(path, scope.exclude))) {
+      violations.push({ code: 'OUT_OF_SCOPE', detail: `out of scope: ${path}` });
+    }
+    if (any(path, policy.protected)) violations.push({ code: 'PROTECTED_PATH', detail: `protected path changed: ${path}` });
+  }
+  return violations;
 }
 
 /** candidatePolicy is advisory: a candidate copy, a repo-copy comparison, or null. */
 export function plan({ policy, task, paths, available, candidatePolicy }) {
-  const errors = [], violations = [], rules = [];
+  const errors = [], rules = [];
+  const violations = pathViolations(policy, paths, task.scope);
   const covered = new Set();
   for (const rule of policy.rules) {
     const matches = paths.filter(path => any(path, rule.paths));
@@ -34,10 +58,6 @@ export function plan({ policy, task, paths, available, candidatePolicy }) {
     matches.forEach(path => covered.add(path));
   }
   if (paths.some(path => !covered.has(path))) rules.push(policy.fallback);
-  for (const path of paths) {
-    if (!any(path, task.scope.include) || any(path, task.scope.exclude)) violations.push({ code: 'OUT_OF_SCOPE', detail: `out of scope: ${path}` });
-    if (any(path, policy.protected)) violations.push({ code: 'PROTECTED_PATH', detail: `protected path changed: ${path}` });
-  }
   const risk = Math.max(levels.indexOf(task.level), ...rules.map(rule => levels.indexOf(rule.level)));
   const level = levels[risk];
   const byId = new Set(policy.checks.map(check => check.id));

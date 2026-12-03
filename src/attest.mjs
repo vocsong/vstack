@@ -10,7 +10,7 @@ export function canonicalJSON(value) {
 
 export function signAttestation(payload, { key, keyId }) { throw new NotImplementedError('signAttestation'); }
 export function verifyAttestations(envelopes, { policy, task, binding, plan }) {
-  return { accepted: [], reasons: envelopes.map((_, index) => ({ code: 'ATTESTATIONS_UNSUPPORTED',
+  return { accepted: [], reasons: envelopes.map((_, index) => ({ code: 'NOT_IMPLEMENTED',
     detail: `attestations[${index}]: S1 cannot verify an attestation` })) };
 }
 export function signReport(report, { key, keyId }) { throw new NotImplementedError('signReport'); }

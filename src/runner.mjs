@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { resolveExecutable } from './exec.mjs';
 import { parse } from './reports/tap.mjs';
 
 export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime }) {
   const identity = { id: check.id, kinds: check.kinds, source: 'run' };
   if (!['exit', 'tap'].includes(check.report)) {
-    return Promise.resolve({ ...identity, status: 'ERROR', reason: 'UNSUPPORTED_REPORT' });
+    return Promise.resolve({ ...identity, status: 'BLOCKED', reason: 'NOT_IMPLEMENTED' });
   }
   return new Promise(resolve => {
     const started = Date.now();
@@ -13,8 +14,14 @@ export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime }) {
     const output = [];
     let size = 0, problem, settled, timer, killDeadline;
     const [argv0, ...args] = check.argv;
-    const executable = process.platform === 'win32' && argv0 === 'node' ? process.execPath : argv0;
-    const child = spawn(executable, args, { cwd, env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    let child;
+    try {
+      const executable = argv0 === 'node' ? process.execPath : resolveExecutable(argv0, cwd, env);
+      child = spawn(executable, args, { cwd, env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch {
+      problem = 'SPAWN_ERROR';
+      return finish('ERROR', null, null);
+    }
     function finish(status, exitCode, signal, counts) {
       if (settled) return;
       settled = true;

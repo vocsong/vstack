@@ -62,14 +62,13 @@ function matchSegment(segment, pattern) {
 export function matchGlob(path, glob) {
   if (typeof path !== 'string' || !segmentsOK(path)) return false;
   const parts = path.split('/');
-  const hasDot = parts.some(part => part.startsWith('.'));
   return compile(glob)?.some(pattern => {
     let trailing = pattern.length;
     while (trailing && pattern[trailing - 1] === '**') trailing--;
     let reachable = new Set([0]);
     for (const [j, token] of pattern.entries()) {
-      // The reference's non-dot matcher requires the slash before a trailing globstar.
-      if (!hasDot && trailing > 0 && j === trailing) reachable.delete(parts.length);
+      // A slash before trailing globstars requires at least one descendant segment.
+      if (trailing > 0 && j === trailing) reachable.delete(parts.length);
       if (!reachable.size) return false;
       if (token === '**') {
         // Every position at or beyond the earliest reachable position can match.

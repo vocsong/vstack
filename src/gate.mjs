@@ -14,7 +14,8 @@ export function decide({ plan, results, attestations, reasons }) {
     const result = byId.get(check.id);
     const status = result?.status ?? 'NOT_RUN';
     if (status === 'PASS') continue;
-    const code = ({ FAIL: 'CHECK_FAILED', ERROR: 'CHECK_ERROR', STALE: 'CHECK_STALE', WAIVED: 'CHECK_WAIVED' })[status] ?? 'CHECK_BLOCKED';
+    const code = status === 'BLOCKED' && result?.reason === 'NOT_IMPLEMENTED' ? 'NOT_IMPLEMENTED' :
+      ({ FAIL: 'CHECK_FAILED', ERROR: 'CHECK_ERROR', STALE: 'CHECK_STALE', WAIVED: 'CHECK_WAIVED' })[status] ?? 'CHECK_BLOCKED';
     all.push({ code, check: check.id, detail: `${check.id}: ${result?.reason ?? status}` });
   }
   for (const rule of plan.rules) {

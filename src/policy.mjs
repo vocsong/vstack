@@ -107,9 +107,19 @@ export function validatePolicy(policy) {
   const rules = recordEntries(policy?.rules, 'rules');
   if (isObject(policy?.fallback)) rules.push([policy.fallback, 'fallback']);
   const keys = recordEntries(policy?.keys, 'keys');
+  const checks = recordEntries(policy?.checks, 'checks');
   const code = 'INVALID_POLICY';
-  for (const entries of [rules, keys, recordEntries(policy?.checks, 'checks')]) checkUnique(entries, 'id', errors, code);
+  for (const entries of [rules, keys, checks]) checkUnique(entries, 'id', errors, code);
   checkUnique(keys, 'publicKey', errors, code, edPublicKey);
+  const ids = new Set(checks.map(([check]) => check.id));
+  for (const [rule, where] of rules) {
+    if (!Array.isArray(rule.require)) continue;
+    rule.require.forEach((id, i) => {
+      if (typeof id === 'string' && !ids.has(id)) {
+        errors.push({ code, detail: `${where}.require[${i}]: unknown check ${id}` });
+      }
+    });
+  }
   return errors;
 }
 

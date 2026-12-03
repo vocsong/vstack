@@ -28,6 +28,14 @@ test('planner raises levels with rules and fallback and unions selected kinds', 
   assert.equal(plan({ policy, task: { ...task, level: 'V4' }, paths: ['foo'] }).level, 'V4');
 });
 
+test('a matched rule raising the level reports MISSING_KIND for each missing mandatory kind', () => {
+  const policy = p();
+  policy.checks[2].kinds = ['security'];
+  const result = plan({ policy, task: t(), paths: ['src/auth/login.js'] });
+  assert.equal(result.level, 'V3');
+  assert.deepEqual(result.errors, [{ code: 'MISSING_KIND', detail: 'missing mandatory control: resilience' }]);
+});
+
 test('planner lists all scope and protected violations and unknown check ids', () => {
   const policy = p(), task = t();
   task.criteria[0].checks.push('missing');

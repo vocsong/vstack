@@ -1,15 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { verifyCandidate } from '../src/verify.mjs';
 import { sha256 } from '../src/policy.mjs';
 import { parse } from '../src/reports/tap.mjs';
 import { readBlob, listTree } from '../src/git.mjs';
+import { executeCheck } from '../src/runner.mjs';
+import { fingerprintCheck } from '../src/fingerprint.mjs';
 import { exitCodes, outcomeFor } from '../src/exit.mjs';
 
 const cli = fileURLToPath(new URL('../bin/vstack.mjs', import.meta.url));
@@ -45,10 +47,10 @@ function inputs(r, p = policy(), t = task()) {
   return { ...r, policyFile, policySha256: sha256(rawPolicy), taskFile, taskSha256: sha256(rawTask) };
 }
 const run = (r, p, t) => verifyCandidate(inputs(r, p, t));
-function cliRun(r, command, { pinned = true, extra = [] } = {}) {
+function cliRun(r, command, { pinned = true, extra = [], env = process.env } = {}) {
   const proc = spawnSync(process.execPath, [cli, command, '--workspace', r.cwd, '--base', r.base,
     '--candidate', r.candidate, '--task', r.taskFile, '--task-sha256', r.taskSha256,
-    ...(pinned ? ['--policy', r.policyFile, '--policy-sha256', r.policySha256] : []), ...extra], { encoding: 'utf8' });
+    ...(pinned ? ['--policy', r.policyFile, '--policy-sha256', r.policySha256] : []), ...extra], { encoding: 'utf8', env });
   assert.equal(proc.stderr, '');
   return { code: proc.status, report: JSON.parse(proc.stdout) };
 }
@@ -69,11 +71,92 @@ test('base and pinned plans report repo policy proposals without applying them',
     assert.equal(code, 0, JSON.stringify(report));
     assert.deepEqual(report.checks.map(c => c.id), pinned ? ['lint'] : ['lint', 'required']);
     assert.deepEqual(report.proposals.checks, { added: [], removed: ['required'], changed: ['lint'] });
-    assert.deepEqual(report.proposals.rules, { added: ['new'], removed: [], changed: ['fallback'] });
+    assert.deepEqual(report.proposals.rules, { added: ['new'], removed: [], changed: [] });
+    assert.deepEqual(report.proposals.fallback, { changed: true, before: basePolicy.fallback, after: edited.fallback });
     assert.equal(report.policySource.mode, pinned ? 'pinned' : 'base');
     assert.equal(report.binding.policySha256, pinned ? i.policySha256 : sha256(JSON.stringify(basePolicy)));
     assert.equal(report.binding.taskSha256, i.taskSha256);
   }
+});
+
+test('proposals summarize key, protected, independence and version edits without applying them', ctx => {
+  const pem = () => generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' });
+  const key = id => ({ id, roles: ['runner'], publicKey: pem() });
+  const basePolicy = policy();
+  basePolicy.keys = [key('roles'), key('material'), key('retired')];
+  basePolicy.protected = ['old/**', 'same/**'];
+  basePolicy.independence = { agentReviewMaxLevel: 'V3' };
+  const r = repo(ctx, basePolicy);
+  const edited = structuredClone(basePolicy);
+  edited.keys[0].roles = ['reviewer'];
+  edited.keys[1].publicKey = pem();
+  edited.keys[2] = key('new');
+  edited.protected = ['same/**', 'guide.md'];
+  edited.independence.agentReviewMaxLevel = 'V2';
+  edited.version = 3;
+  writeFileSync(join(r.cwd, '.vstack', 'policy.json'), JSON.stringify(edited));
+  r.candidate = r.commit('propose policy changes');
+  for (const pinned of [false, true]) {
+    const { code, report } = cliRun(inputs(r, basePolicy), 'plan', { pinned });
+    assert.equal(code, 0, JSON.stringify(report));
+    assert.deepEqual(report.violations, []);
+    assert.deepEqual(report.proposals.keys, { added: ['new'], removed: ['retired'], changed: ['material', 'roles'] });
+    assert.deepEqual(report.proposals.protected, { added: ['guide.md'], removed: ['old/**'] });
+    assert.deepEqual(report.proposals.independence, { changed: true, before: basePolicy.independence, after: edited.independence });
+    assert.deepEqual(report.proposals.version, { changed: true, before: 2, after: 3 });
+  }
+});
+
+if (process.platform === 'win32') {
+  test('Windows Git lookup ignores a committed git.exe at the workspace root', ctx => {
+    const r = repo(ctx), i = inputs(r);
+    copyFileSync(join(process.env.SystemRoot, 'System32', 'hostname.exe'), join(r.cwd, 'git.exe'));
+    i.candidate = r.commit('include a workspace executable');
+    const env = Object.fromEntries(Object.entries(process.env)
+      .filter(([key]) => key.toLowerCase() !== 'nodefaultcurrentdirectoryinexepath'));
+    const { code, report } = cliRun(i, 'verify', { env });
+    assert.equal(code, 0, JSON.stringify(report.reasons));
+    assert.match(report.runtime.git, /^git version /);
+  });
+}
+
+test('runner skips empty, relative and workspace PATH entries', async ctx => {
+  const r = repo(ctx);
+  const tools = join(r.cwd, 'tools'), trusted = join(r.root, 'trusted');
+  const name = 's1-path-probe';
+  mkdirSync(tools);
+  mkdirSync(trusted);
+  for (const dir of [tools, trusted]) {
+    if (process.platform === 'win32') {
+      copyFileSync(join(process.env.SystemRoot, 'System32', 'hostname.exe'), join(dir, `${name}.exe`));
+    } else {
+      const file = join(dir, name);
+      writeFileSync(file, '#!/bin/sh\nexit 0\n');
+      chmodSync(file, 0o755);
+    }
+  }
+  const runWithPath = Path => executeCheck(check({ argv: [name] }), {
+    cwd: r.cwd, env: { Path, PATH: Path, PATHEXT: '.EXE', SystemRoot: process.env.SystemRoot },
+  });
+  const unsafe = ['', '.', 'tools', r.cwd, tools].join(delimiter);
+  const rejected = await runWithPath(unsafe);
+  assert.equal(rejected.status, 'ERROR');
+  assert.equal(rejected.reason, 'SPAWN_ERROR');
+  assert.equal((await runWithPath(`${unsafe}${delimiter}${trusted}`)).status, 'PASS');
+});
+
+test('Git invocations disable fsmonitor and untracked cache and refresh the index after a check', ctx => {
+  const r = repo(ctx), trace = join(r.root, 'git-trace.jsonl');
+  const { code, report } = cliRun(inputs(r), 'verify', { env: { ...process.env, GIT_TRACE2_EVENT: trace } });
+  assert.equal(code, 0, JSON.stringify(report.reasons));
+  const calls = readFileSync(trace, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line))
+    .filter(event => event.event === 'start').map(event => event.argv);
+  assert.ok(calls.some(argv => argv.includes('patch-id')));
+  for (const argv of calls) {
+    assert.ok(argv.includes('core.fsmonitor=false'), JSON.stringify(argv));
+    assert.ok(argv.includes('core.untrackedCache=false'), JSON.stringify(argv));
+  }
+  assert.ok(calls.some(argv => argv.includes('update-index') && argv.includes('--really-refresh')));
 });
 
 test('custom base policy path is read literally, including braces', ctx => {
@@ -100,7 +183,9 @@ test('CLI prints digest, all validation locations, and all violation paths', ctx
   Object.assign(p.checks[0], { argv: [false], timeoutMs: 0, unexpected: 1 });
   const invalid = cliRun(inputs(r, p), 'plan');
   assert.equal(invalid.code, 2);
-  assert.equal(invalid.report.errors.length, 3);
+  assert.deepEqual(invalid.report.errors.map(reason => reason.detail.split(':')[0]).sort(), [
+    'checks[0].argv[0]', 'checks[0].timeoutMs', 'checks[0].unexpected',
+  ]);
   p.checks[0] = check(); p.protected = ['guide.md'];
   const t = task(); t.scope.include = ['other.md'];
   writeFileSync(join(r.cwd, 'also.md'), 'out of scope');
@@ -110,6 +195,20 @@ test('CLI prints digest, all validation locations, and all violation paths', ctx
   assert.deepEqual(violation.report.violations.map(v => v.detail), [
     'out of scope: also.md', 'out of scope: guide.md', 'protected path changed: guide.md',
   ]);
+});
+
+test('invalid task does not hide a protected path violation in plan or verify', ctx => {
+  const r = repo(ctx), p = policy(), t = task();
+  p.protected = ['guide.md'];
+  t.level = 'invalid';
+  const i = inputs(r, p, t);
+  for (const command of ['plan', 'verify']) {
+    const { code, report } = cliRun(i, command);
+    assert.equal(code, 4, JSON.stringify(report));
+    const reasons = report.reasons ?? [...report.errors, ...report.violations];
+    assert.ok(reasons.some(r => r.code === 'INVALID_TASK' && r.detail.startsWith('level:')));
+    assert.ok(reasons.some(r => r.code === 'PROTECTED_PATH' && r.detail === 'protected path changed: guide.md'));
+  }
 });
 
 test('verification binds the exact clean candidate, task, policy, and Git patch', async ctx => {
@@ -123,6 +222,15 @@ test('verification binds the exact clean candidate, task, policy, and Git patch'
   assert.equal(report.checks[0].status, 'PASS');
   assert.match(report.checks[0].inputsSha256, /^[0-9a-f]{64}$/);
   assert.equal(report.criteria[0].status, 'PASS');
+});
+
+test('inputs fingerprint changes with the check definition alone', ctx => {
+  const { cwd, candidate } = repo(ctx);
+  const context = { cwd, candidate, runtime: { node: process.version, git: 'git test', platform: process.platform, arch: process.arch } };
+  const first = fingerprintCheck(check({ timeoutMs: 100 }), context);
+  const second = fingerprintCheck(check({ timeoutMs: 200 }), context);
+  assert.notEqual(first.definitionSha256, second.definitionSha256);
+  assert.notEqual(first.inputsSha256, second.inputsSha256);
 });
 
 test('reject wrong candidate, dirty checkout, non-ancestor base, and empty diff', async ctx => {
@@ -161,6 +269,48 @@ test('candidate mutation blocks check evidence and prevents later executions', a
   assert.equal(report.outcome, 'BLOCKED');
   assert.ok(report.reasons.some(r => r.code === 'CANDIDATE_CHANGED' && /dirty/.test(r.detail)));
   assert.deepEqual(report.checks.map(c => c.status), ['BLOCKED', 'NOT_RUN']);
+});
+
+for (const flag of ['skip-worktree', 'assume-unchanged']) {
+  test(`candidate guard detects ${flag} and stops later checks`, async ctx => {
+    const r = repo(ctx), p = policy();
+    p.checks[0].argv = ['node', '-e', `
+      require('node:fs').writeFileSync('guide.md','new');
+      require('node:child_process').execFileSync('git', ['update-index', '--${flag}', 'guide.md']);
+    `];
+    p.checks.push(check({ id: 'second' }));
+    const report = await run(r, p);
+    assert.equal(report.outcome, 'BLOCKED', JSON.stringify(report.reasons));
+    assert.ok(report.reasons.some(reason => reason.code === 'CANDIDATE_CHANGED' && reason.check === 'lint'));
+    assert.deepEqual(report.checks.map(c => c.status), ['BLOCKED', 'NOT_RUN']);
+  });
+}
+
+for (const file of ['config', 'info/exclude', 'info/attributes', 'info/sparse-checkout']) {
+  test(`candidate guard detects edits to Git ${file}`, async ctx => {
+    const r = repo(ctx), p = policy();
+    p.checks[0].argv = ['node', '-e', `require('node:fs').appendFileSync('.git/${file}', '\\n# test comment\\n')`];
+    const report = await run(r, p);
+    assert.equal(report.outcome, 'BLOCKED', JSON.stringify(report.reasons));
+    assert.ok(report.reasons.some(reason => reason.code === 'CANDIDATE_CHANGED' && reason.detail.includes(file)));
+  });
+}
+
+test('candidate guard rejects pre-existing hidden index entries', async ctx => {
+  const r = repo(ctx);
+  r.git('update-index', '--skip-worktree', 'guide.md');
+  const report = await run(r);
+  assert.equal(report.outcome, 'BLOCKED');
+  assert.equal(report.checks.length, 0);
+  assert.ok(report.reasons.some(reason => reason.code === 'CANDIDATE_CHANGED'));
+});
+
+test('baseline inventory is BLOCKED until implemented', async ctx => {
+  const r = repo(ctx), p = policy();
+  p.checks[0].inventory = 'baseline';
+  const report = await run(r, p);
+  assert.equal(report.outcome, 'BLOCKED');
+  assert.ok(report.reasons.some(reason => reason.code === 'NOT_IMPLEMENTED' && reason.check === 'lint'));
 });
 
 test('nonzero is FAIL, spawn failure and timeout are ERROR', async ctx => {
@@ -205,12 +355,12 @@ test('V2 plan requires independent review even with passing multi-kind TAP and s
   const { report, code } = cliRun(i, 'verify', { extra: ['--attestations', file, '--attestations', file] });
   assert.equal(code, 2);
   assert.equal(report.checks[1].counts.pass, 1);
-  assert.equal(report.reasons.filter(r => r.code === 'ATTESTATIONS_UNSUPPORTED').length, 2);
+  assert.equal(report.reasons.filter(r => r.code === 'NOT_IMPLEMENTED' && r.detail.startsWith('attestations[')).length, 2);
   assert.ok(report.reasons.some(r => r.code === 'REVIEW_MISSING'));
   assert.ok(report.attestations.every(a => !a.accepted));
 });
 
-test('missing needs and attested checks are NOT_RUN; other reporter formats are infrastructure errors', async ctx => {
+test('missing needs and attested checks are NOT_RUN; later reporter formats are BLOCKED', async ctx => {
   const r = repo(ctx), p = policy();
   p.checks[0].needs = ['test-capability'];
   p.checks[0].attestedBy = ['runner'];
@@ -218,19 +368,34 @@ test('missing needs and attested checks are NOT_RUN; other reporter formats are 
   let report = await verifyCandidate({ ...inputs(r, p), available: [] });
   assert.equal(report.outcome, 'BLOCKED');
   assert.deepEqual(report.checks.map(c => c.status), ['NOT_RUN', 'NOT_RUN']);
-  p.checks[0].report = 'junit';
-  report = await verifyCandidate({ ...inputs(r, p), available: ['test-capability'] });
-  assert.equal(report.outcome, 'ERROR');
-  assert.equal(report.checks[0].reason, 'UNSUPPORTED_REPORT');
+  p.checks.pop();
+  for (const format of ['junit', 'json']) {
+    p.checks[0].report = format;
+    const { code, report } = cliRun(inputs(r, p), 'verify', { extra: ['--available', 'test-capability'] });
+    assert.equal(code, 2, format);
+    assert.equal(report.outcome, 'BLOCKED');
+    assert.equal(report.checks[0].status, 'BLOCKED');
+    assert.equal(report.checks[0].reason, 'NOT_IMPLEMENTED');
+    assert.ok(report.reasons.some(r => r.code === 'NOT_IMPLEMENTED' && r.check === 'lint'));
+  }
+});
+
+test('verify blocks when a carry report is supplied before carry-forward is implemented', ctx => {
+  const r = repo(ctx), i = inputs(r);
+  const file = join(r.root, 'carry.json');
+  writeFileSync(file, '{}');
+  const { report, code } = cliRun(i, 'verify', { extra: ['--carry', file] });
+  assert.equal(code, 2);
+  assert.equal(report.outcome, 'BLOCKED');
+  assert.ok(report.reasons.some(r => r.code === 'NOT_IMPLEMENTED' && /carryForward/.test(r.detail)));
 });
 
 test('verify forwards optional files and runner key, and refuses workspace log paths', ctx => {
   const r = repo(ctx), i = inputs(r);
-  const file = join(r.root, 'runner.pem'), carry = join(r.root, 'carry.json');
+  const file = join(r.root, 'runner.pem');
   const key = generateKeyPairSync('ed25519').privateKey;
   writeFileSync(file, key.export({ type: 'pkcs8', format: 'pem' }));
-  writeFileSync(carry, '{}');
-  const { report, code } = cliRun(i, 'verify', { extra: ['--runner-key', file, '--runner-key-id', 'ci', '--carry', carry,
+  const { report, code } = cliRun(i, 'verify', { extra: ['--runner-key', file, '--runner-key-id', 'ci',
     '--logs', join(r.root, 'external', 'logs'), '--available', 'some-capability'] });
   assert.equal(code, 2);
   assert.equal(report.checks[0].status, 'PASS');

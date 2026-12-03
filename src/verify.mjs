@@ -2,10 +2,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPrivateKey } from 'node:crypto';
-import { git, patchId, readBlob, snapshot, treeEntry, workspaceRoot } from './git.mjs';
+import { captureGitState, git, patchId, readBlob, recheckGitState, snapshot, treeEntry, workspaceRoot } from './git.mjs';
 import { InputError, loadPolicy, outsideDirectory, parseJSON, readOutside, repoPolicyPath, requireOutside, validatePolicy } from './policy.mjs';
 import { loadTask } from './task.mjs';
-import { plan as makePlan } from './plan.mjs';
+import { pathViolations, plan as makePlan } from './plan.mjs';
 import { fingerprintCheck } from './fingerprint.mjs';
 import { carryForward } from './carry.mjs';
 import { executeCheck } from './runner.mjs';
@@ -26,7 +26,11 @@ function repoPolicyChange(cwd, base, candidate, path) {
       const { bytes } = readBlob(cwd, commit, path);
       if (bytes.length > 256 * 1024) throw new Error('large advisory input');
       const value = parseJSON(bytes);
-      if (validatePolicy(value).length) throw new Error('invalid advisory input');
+      // A numeric version change is itself a proposal; the remaining shape must
+      // still be recognizable as a v2 policy. The applied policy is validated as-is.
+      if (!Number.isSafeInteger(value?.version) || validatePolicy({ ...value, version: 2 }).length) {
+        throw new Error('invalid advisory input');
+      }
       return value;
     };
     return { base: policyAt(base, before), candidate: policyAt(candidate, after) };
@@ -58,12 +62,14 @@ export async function preparePlan(options) {
   binding.policySha256 = policyInput?.sha256 ?? null;
   binding.taskSha256 = taskInput?.sha256 ?? null;
   const paths = collect('INVALID_CANDIDATE', () => snapshot(cwd, base, candidate));
-  if (!paths || !policyInput || !taskInput) return { cwd, reasons, binding, paths, policyInput, taskInput };
+  const prepared = { cwd, reasons, binding, paths, policyInput, taskInput };
+  if (!paths || !policyInput) return prepared;
+  if (!taskInput) return { ...prepared, plan: { ...emptyPlan(), violations: pathViolations(policyInput.policy, paths) } };
   try { binding.patchId = await patchId(cwd, base, candidate); }
   catch (error) { reasons.push({ code: 'INVALID_CANDIDATE', detail: error.message }); }
   const p = makePlan({ policy: policyInput.policy, task: taskInput.task, paths, available: options.available,
     candidatePolicy: repoPolicyChange(cwd, base, candidate, options.policyFromBase ?? repoPolicyPath) });
-  return { cwd, reasons, binding, paths, policyInput, taskInput, plan: p };
+  return { ...prepared, plan: p };
 }
 
 function commandEnv() {
@@ -135,6 +141,14 @@ export async function verifyCandidate(options) {
       }
       runtime.git = git(cwd, '--version').toString().trim();
       let runnable = Boolean(prepared.plan) && !reasons.length && !p.violations.length && !p.errors.length;
+      let gitState;
+      if (runnable) {
+        try { gitState = captureGitState(cwd); }
+        catch (error) {
+          reasons.push({ code: 'CANDIDATE_CHANGED', detail: `cannot establish candidate Git state: ${error.message}` });
+          runnable = false;
+        }
+      }
       if (runnable) {
         const tmpRoot = workspaceRoot(tmpdir());
         // Do not create runtime artifacts inside the candidate, even with an overridden TEMP.
@@ -161,6 +175,7 @@ export async function verifyCandidate(options) {
             try { result = await executeCheck(check, runnerOptions); }
             catch (error) { hookFailed(error, 'executeCheck', check.id); }
             try {
+              recheckGitState(cwd, gitState);
               if (canonicalJSON(snapshot(cwd, base, candidate)) !== canonicalJSON(paths)) throw new Error('paths differ');
             } catch (error) {
               reasons.push({ code: 'CANDIDATE_CHANGED', detail: `candidate changed during checks: ${error.message}`, check: check.id });
@@ -179,7 +194,7 @@ export async function verifyCandidate(options) {
           }
         }
       }
-      if (prepared.plan) {
+      if (taskInput && prepared.plan) {
         try {
           const verified = verifyAttestations(envelopes, { policy, task, binding, plan: p });
           accepted = verified.accepted;
