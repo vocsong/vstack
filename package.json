@@ -1,13 +1,13 @@
 {
-  "name": "aevf",
-  "version": "0.1.0",
+  "name": "vstack",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "license": "MIT",
-  "files": ["bin", "src", "examples", "docs", "skills"],
+  "files": ["bin", "src", "examples", "docs", "skills", "schemas", "standards", "scripts"],
   "description": "Evidence gates for agentic engineering",
   "bin": {
-    "aevf": "bin/aevf.mjs"
+    "vstack": "bin/vstack.mjs"
   },
   "engines": {
     "node": ">=22"
@@ -15,6 +15,6 @@
   "scripts": {
     "test": "node --test",
     "demo": "node examples/demo.mjs",
-    "check": "node --check bin/aevf.mjs && node --check src/core.mjs"
+    "check": "node scripts/check-syntax.mjs"
   }
 }

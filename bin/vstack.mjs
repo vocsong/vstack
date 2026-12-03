@@ -1,0 +1,27 @@
+#!/usr/bin/env node
+import plan from '../src/commands/plan.mjs';
+import verify from '../src/commands/verify.mjs';
+import attest from '../src/commands/attest.mjs';
+import gate from '../src/commands/gate.mjs';
+import replay from '../src/commands/replay.mjs';
+import { version } from '../src/verify.mjs';
+
+const usage = `vstack ${version} — AEVF verification engine
+  vstack plan|verify --workspace PATH --base SHA --candidate SHA --task FILE --task-sha256 HASH
+    [--policy-from-base PATH | --policy FILE --policy-sha256 HASH] [--available a,b]
+  verify also accepts [--attestations FILE]... [--carry FILE]... [--logs DIR] [--runner-key FILE --runner-key-id ID]
+  vstack attest|gate|replay (not implemented in S1)
+Policy defaults to .vstack/policy.json from the base commit. External inputs and logs must be outside the workspace.
+Exit codes: 0 PASS, 1 FAIL, 2 BLOCKED, 3 STALE, 4 POLICY_VIOLATION, 5 ERROR, 6 PASS_WITH_EXCEPTIONS.
+`;
+const commands = new Map(Object.entries({ plan, verify, attest, gate, replay }));
+const [op, ...raw] = process.argv.slice(2);
+if (op === '--version') console.log(version);
+else if (op === '--help' || op === '-h' || (commands.has(op) && raw.length === 1 && raw[0] === '--help')) process.stdout.write(usage);
+else {
+  const run = commands.get(op);
+  const { value, exitCode } = run ? await run(raw) :
+    { value: { reasons: [{ code: 'INVALID_INPUT', detail: 'unknown command; run vstack --help' }] }, exitCode: 2 };
+  console.log(JSON.stringify(value, null, 2));
+  process.exitCode = exitCode;
+}

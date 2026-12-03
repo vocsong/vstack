@@ -1,0 +1,260 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { verifyCandidate } from '../src/verify.mjs';
+import { sha256 } from '../src/policy.mjs';
+import { parse } from '../src/reports/tap.mjs';
+import { readBlob, listTree } from '../src/git.mjs';
+import { exitCodes, outcomeFor } from '../src/exit.mjs';
+
+const cli = fileURLToPath(new URL('../bin/vstack.mjs', import.meta.url));
+const check = (over = {}) => ({ id: 'lint', kinds: ['lint'], level: 'V0', source: 'run',
+  argv: [process.execPath, '-e', ''], timeoutMs: 5000, report: 'exit', ...over });
+const policy = () => ({ version: 2, protected: [], rules: [], fallback: { id: 'fallback', level: 'V0', require: [] }, checks: [check()], keys: [] });
+const task = () => ({ version: 2, id: 't', implementer: { id: 'builder', family: 'openai' }, level: 'V0',
+  scope: { include: ['**'] }, criteria: [{ id: 'c', description: 'Guide updated', checks: ['lint'] }] });
+
+function repo(ctx, basePolicy = policy()) {
+  const root = mkdtempSync(join(tmpdir(), 'vstack-test-')), cwd = join(root, 'repo');
+  mkdirSync(cwd);
+  ctx.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  git('init', '-q');
+  git('config', 'core.autocrlf', 'false');
+  git('config', 'user.email', 'test@example.invalid');
+  git('config', 'user.name', 'Test');
+  const commit = message => { git('add', '.'); git('commit', '-qm', message); return git('rev-parse', 'HEAD'); };
+  mkdirSync(join(cwd, '.vstack'));
+  writeFileSync(join(cwd, '.vstack', 'policy.json'), JSON.stringify(basePolicy));
+  writeFileSync(join(cwd, 'guide.md'), 'before\n');
+  writeFileSync(join(cwd, 'suite.test.cjs'), "require('node:test')('example', () => require('node:assert/strict').equal(2+2,4));\n");
+  const base = commit('base');
+  writeFileSync(join(cwd, 'guide.md'), 'after\n');
+  return { root, cwd, base, candidate: commit('candidate'), git, commit };
+}
+function inputs(r, p = policy(), t = task()) {
+  const taskFile = join(r.root, 'task.json'), policyFile = join(r.root, 'policy.json');
+  const rawTask = JSON.stringify(t), rawPolicy = JSON.stringify(p);
+  writeFileSync(taskFile, rawTask);
+  writeFileSync(policyFile, rawPolicy);
+  return { ...r, policyFile, policySha256: sha256(rawPolicy), taskFile, taskSha256: sha256(rawTask) };
+}
+const run = (r, p, t) => verifyCandidate(inputs(r, p, t));
+function cliRun(r, command, { pinned = true, extra = [] } = {}) {
+  const proc = spawnSync(process.execPath, [cli, command, '--workspace', r.cwd, '--base', r.base,
+    '--candidate', r.candidate, '--task', r.taskFile, '--task-sha256', r.taskSha256,
+    ...(pinned ? ['--policy', r.policyFile, '--policy-sha256', r.policySha256] : []), ...extra], { encoding: 'utf8' });
+  assert.equal(proc.stderr, '');
+  return { code: proc.status, report: JSON.parse(proc.stdout) };
+}
+
+test('base and pinned plans report repo policy proposals without applying them', ctx => {
+  const basePolicy = policy();
+  basePolicy.checks.push(check({ id: 'required', level: 'V4' }));
+  basePolicy.fallback.require = ['required'];
+  const r = repo(ctx, basePolicy);
+  const edited = policy();
+  edited.rules.push({ id: 'new', paths: ['**'], level: 'V0', require: [] });
+  edited.checks[0].description = 'New wording';
+  writeFileSync(join(r.cwd, '.vstack', 'policy.json'), JSON.stringify(edited));
+  r.candidate = r.commit('edit policy');
+  const i = inputs(r, policy());
+  for (const pinned of [false, true]) {
+    const { code, report } = cliRun(i, 'plan', { pinned });
+    assert.equal(code, 0, JSON.stringify(report));
+    assert.deepEqual(report.checks.map(c => c.id), pinned ? ['lint'] : ['lint', 'required']);
+    assert.deepEqual(report.proposals.checks, { added: [], removed: ['required'], changed: ['lint'] });
+    assert.deepEqual(report.proposals.rules, { added: ['new'], removed: [], changed: ['fallback'] });
+    assert.equal(report.policySource.mode, pinned ? 'pinned' : 'base');
+    assert.equal(report.binding.policySha256, pinned ? i.policySha256 : sha256(JSON.stringify(basePolicy)));
+    assert.equal(report.binding.taskSha256, i.taskSha256);
+  }
+});
+
+test('custom base policy path is read literally, including braces', ctx => {
+  const r = repo(ctx);
+  r.git('mv', '.vstack/policy.json', '.vstack/{old,new}.json');
+  r.base = r.commit('move policy to literal path');
+  writeFileSync(join(r.cwd, 'guide.md'), 'updated\n');
+  r.candidate = r.commit('update guide');
+  const { code, report } = cliRun(inputs(r), 'plan', { pinned: false,
+    extra: ['--policy-from-base', '.vstack/{old,new}.json'] });
+  assert.equal(code, 0, JSON.stringify(report.errors));
+  assert.equal(report.policySource.path, '.vstack/{old,new}.json');
+});
+
+test('CLI prints digest, all validation locations, and all violation paths', ctx => {
+  const r = repo(ctx);
+  const i = inputs(r);
+  const mismatch = cliRun({ ...i, policySha256: '0'.repeat(64) }, 'verify');
+  assert.equal(mismatch.code, 2);
+  assert.match(mismatch.report.reasons[0].detail, /policy digest/);
+  const conflict = cliRun(i, 'plan', { extra: ['--policy-from-base', '.vstack/policy.json'] });
+  assert.equal(conflict.code, 2);
+  const p = policy();
+  Object.assign(p.checks[0], { argv: [false], timeoutMs: 0, unexpected: 1 });
+  const invalid = cliRun(inputs(r, p), 'plan');
+  assert.equal(invalid.code, 2);
+  assert.equal(invalid.report.errors.length, 3);
+  p.checks[0] = check(); p.protected = ['guide.md'];
+  const t = task(); t.scope.include = ['other.md'];
+  writeFileSync(join(r.cwd, 'also.md'), 'out of scope');
+  r.candidate = r.commit('scope violations');
+  const violation = cliRun(inputs(r, p, t), 'plan');
+  assert.equal(violation.code, 4);
+  assert.deepEqual(violation.report.violations.map(v => v.detail), [
+    'out of scope: also.md', 'out of scope: guide.md', 'protected path changed: guide.md',
+  ]);
+});
+
+test('verification binds the exact clean candidate, task, policy, and Git patch', async ctx => {
+  const r = repo(ctx);
+  const report = await run(r);
+  assert.equal(report.outcome, 'PASS', JSON.stringify(report.reasons));
+  const diff = r.git('diff', r.base, r.candidate);
+  const patch = execFileSync('git', ['patch-id', '--stable'], { cwd: r.cwd, input: diff + '\n', encoding: 'utf8' }).split(' ')[0];
+  assert.deepEqual(report.binding, { base: r.base, candidate: r.candidate, patchId: patch,
+    policySha256: sha256(JSON.stringify(policy())), taskSha256: sha256(JSON.stringify(task())) });
+  assert.equal(report.checks[0].status, 'PASS');
+  assert.match(report.checks[0].inputsSha256, /^[0-9a-f]{64}$/);
+  assert.equal(report.criteria[0].status, 'PASS');
+});
+
+test('reject wrong candidate, dirty checkout, non-ancestor base, and empty diff', async ctx => {
+  const r = repo(ctx);
+  for (const [input, reason] of [[{ ...r, candidate: r.base }, /does not match HEAD/],
+    [{ ...r, base: r.candidate }, /no net changes/]]) {
+    const report = await run(input);
+    assert.equal(report.outcome, 'BLOCKED');
+    assert.match(report.reasons[0].detail, reason);
+  }
+  r.git('checkout', '--detach', r.base);
+  writeFileSync(join(r.cwd, 'guide.md'), 'different branch');
+  const divergent = r.commit('divergent');
+  r.git('checkout', '--detach', r.candidate);
+  assert.match((await run({ ...r, base: divergent })).reasons[0].detail, /not an ancestor/);
+  writeFileSync(join(r.cwd, 'guide.md'), 'dirty');
+  assert.match((await run(r)).reasons[0].detail, /dirty/);
+});
+
+test('both rename endpoints appear in the plan and tree blobs are regular', async ctx => {
+  const r = repo(ctx);
+  const base = r.candidate;
+  r.git('mv', 'guide.md', 'renamed.md');
+  r.candidate = r.commit('rename');
+  const report = await run({ ...r, base });
+  assert.deepEqual(report.paths, ['guide.md', 'renamed.md']);
+  assert.throws(() => readBlob(r.cwd, r.base, '.vstack'), /regular Git blob/);
+  assert.equal(readBlob(r.cwd, r.base, 'none'), null);
+  assert.deepEqual(listTree(r.cwd, r.candidate).map(e => e.path), ['.vstack/policy.json', 'renamed.md', 'suite.test.cjs']);
+});
+test('candidate mutation blocks check evidence and prevents later executions', async ctx => {
+  const r = repo(ctx), p = policy();
+  p.checks[0].argv = [process.execPath, '-e', "require('node:fs').writeFileSync('guide.md','new')"];
+  p.checks.push(check({ id: 'second' }));
+  const report = await run(r, p);
+  assert.equal(report.outcome, 'BLOCKED');
+  assert.ok(report.reasons.some(r => r.code === 'CANDIDATE_CHANGED' && /dirty/.test(r.detail)));
+  assert.deepEqual(report.checks.map(c => c.status), ['BLOCKED', 'NOT_RUN']);
+});
+
+test('nonzero is FAIL, spawn failure and timeout are ERROR', async ctx => {
+  const r = repo(ctx), p = policy();
+  p.checks[0].argv = [process.execPath, '-e', 'process.exitCode = 1'];
+  assert.equal((await run(r, p)).outcome, 'FAIL');
+  p.checks[0].argv = ['vstack-command-that-does-not-exist-123'];
+  const missing = await run(r, p);
+  assert.equal(missing.outcome, 'ERROR');
+  assert.equal(missing.checks[0].reason, 'SPAWN_ERROR');
+  p.checks[0] = check({ argv: [process.execPath, '-e', 'setTimeout(()=>{},10000)'], timeoutMs: 30 });
+  const timeout = await run(r, p);
+  assert.equal(timeout.outcome, 'ERROR');
+  assert.equal(timeout.checks[0].reason, 'TIMEOUT');
+});
+
+test('TAP parser detects inconsistent and duplicate counters; runner rejects skipped, empty and absent tests', async ctx => {
+  const r = repo(ctx), p = policy();
+  const tap = 'TAP version 13\n# tests 1\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n';
+  assert.equal(parse(tap).counts.tests, 1);
+  assert.equal(parse(tap + '# fail 0\n'), null);
+  assert.equal(parse(tap.replace('# pass 1', '# pass 0')), null);
+  p.checks[0] = check({ kinds: ['unit'], report: 'tap' });
+  for (const output of ['', tap.replace('# tests 1', '# tests 0').replace('# pass 1', '# pass 0'),
+    tap.replace('# pass 1', '# pass 0').replace('# skipped 0', '# skipped 1')]) {
+    p.checks[0].argv = [process.execPath, '-e', `process.stdout.write(${JSON.stringify(output)})`];
+    const result = await run(r, p);
+    assert.equal(result.outcome, 'FAIL');
+    assert.equal(result.checks[0].reason, 'MISSING_OR_INCOMPLETE_TEST_SUMMARY');
+  }
+});
+
+test('V2 plan requires independent review even with passing multi-kind TAP and supplied attestations', async ctx => {
+  const r = repo(ctx), p = policy(), t = task();
+  t.level = 'V2';
+  p.checks = [check({ kinds: ['build', 'lint', 'types'] }), check({ id: 'suite',
+    kinds: ['unit', 'regression', 'integration', 'contract', 'negative'], report: 'tap',
+    argv: [process.execPath, '--test', '--test-reporter=tap', 'suite.test.cjs'] })];
+  const i = inputs(r, p, t);
+  const file = join(r.root, 'attestation.json');
+  writeFileSync(file, JSON.stringify({ version: 2, keyId: 'unknown', payload: { type: 'review' } }));
+  const { report, code } = cliRun(i, 'verify', { extra: ['--attestations', file, '--attestations', file] });
+  assert.equal(code, 2);
+  assert.equal(report.checks[1].counts.pass, 1);
+  assert.equal(report.reasons.filter(r => r.code === 'ATTESTATIONS_UNSUPPORTED').length, 2);
+  assert.ok(report.reasons.some(r => r.code === 'REVIEW_MISSING'));
+  assert.ok(report.attestations.every(a => !a.accepted));
+});
+
+test('missing needs and attested checks are NOT_RUN; other reporter formats are infrastructure errors', async ctx => {
+  const r = repo(ctx), p = policy();
+  p.checks[0].needs = ['test-capability'];
+  p.checks[0].attestedBy = ['runner'];
+  p.checks.push({ id: 'external', kinds: ['lint'], level: 'V0', source: 'attested', attestedBy: ['runner'] });
+  let report = await verifyCandidate({ ...inputs(r, p), available: [] });
+  assert.equal(report.outcome, 'BLOCKED');
+  assert.deepEqual(report.checks.map(c => c.status), ['NOT_RUN', 'NOT_RUN']);
+  p.checks[0].report = 'junit';
+  report = await verifyCandidate({ ...inputs(r, p), available: ['test-capability'] });
+  assert.equal(report.outcome, 'ERROR');
+  assert.equal(report.checks[0].reason, 'UNSUPPORTED_REPORT');
+});
+
+test('verify forwards optional files and runner key, and refuses workspace log paths', ctx => {
+  const r = repo(ctx), i = inputs(r);
+  const file = join(r.root, 'runner.pem'), carry = join(r.root, 'carry.json');
+  const key = generateKeyPairSync('ed25519').privateKey;
+  writeFileSync(file, key.export({ type: 'pkcs8', format: 'pem' }));
+  writeFileSync(carry, '{}');
+  const { report, code } = cliRun(i, 'verify', { extra: ['--runner-key', file, '--runner-key-id', 'ci', '--carry', carry,
+    '--logs', join(r.root, 'external', 'logs'), '--available', 'some-capability'] });
+  assert.equal(code, 2);
+  assert.equal(report.checks[0].status, 'PASS');
+  assert.deepEqual(report.reasons.map(r => r.code), ['NOT_IMPLEMENTED']);
+  const denied = cliRun(i, 'verify', { extra: ['--logs', join(r.cwd, 'logs')] });
+  assert.equal(denied.code, 2);
+  assert.match(denied.report.reasons[0].detail, /outside the workspace/);
+  assert.equal(denied.report.checks.length, 0);
+});
+
+test('stub commands, version and help use the vstack surface', () => {
+  const invoke = (...args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
+  assert.equal(invoke('--version').stdout.trim(), '0.2.0');
+  assert.match(invoke('--help').stdout, /vstack/);
+  for (const name of ['attest', 'gate', 'replay']) {
+    const proc = invoke(name);
+    assert.equal(proc.status, 2);
+    assert.equal(JSON.parse(proc.stdout).reasons[0].code, 'NOT_IMPLEMENTED');
+  }
+  assert.equal(invoke('sign-review').status, 2);
+});
+
+test('exit codes and mixed-outcome precedence follow the spec', () => {
+  const ordered = ['POLICY_VIOLATION', 'FAIL', 'ERROR', 'STALE', 'BLOCKED', 'PASS_WITH_EXCEPTIONS', 'PASS'];
+  assert.deepEqual(ordered.map(o => exitCodes[o]), [4, 1, 5, 3, 2, 6, 0]);
+  ordered.forEach((o, i) => assert.equal(outcomeFor(ordered.slice(i).reverse()), o));
+});

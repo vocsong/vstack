@@ -1,0 +1,187 @@
+import { createHash, createPublicKey } from 'node:crypto';
+import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import schema from '../schemas/policy.schema.json' with { type: 'json' };
+import { readBlob } from './git.mjs';
+import { validateGlob } from './glob.mjs';
+
+const maxBytes = 256 * 1024;
+export const repoPolicyPath = '.vstack/policy.json';
+export const sha256 = value => createHash('sha256').update(value).digest('hex');
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const location = (parent, field) => parent ? `${parent}.${field}` : field;
+
+export class InputError extends Error {
+  constructor(reasons) {
+    super(reasons.map(r => r.detail).join('; '));
+    this.reasons = reasons;
+  }
+}
+
+function edPublicKey(value) {
+  try {
+    const key = createPublicKey(value);
+    if (key.asymmetricKeyType === 'ed25519') return key.export({ type: 'spki', format: 'der' }).toString('base64');
+  } catch { /* malformed PEM */ }
+  return null;
+}
+
+// Interpret only the keywords used by our two shipped schemas. Both file and schema consumers
+// share the same property sets; semantic constraints (e.g. key identity) are checked separately.
+export function validateShape(value, root, name) {
+  const code = `INVALID_${name.toUpperCase()}`;
+  if (value?.version === 1) return [{ code, detail: `version: migrate the AEVF ${name} to version 2` }];
+  const errors = [];
+  const matches = (v, s) => {
+    let valid = true;
+    visit(v, s, '', () => { valid = false; });
+    return valid;
+  };
+  function visit(v, s, where, add) {
+    const problem = message => add(where, message);
+    if (s === false) return problem('not allowed here');
+    if (s.$ref) return visit(v, root.$defs[s.$ref.split('/').at(-1)], where, add);
+    if (s.type) {
+      const typeOK = { object: isObject, array: Array.isArray, integer: Number.isSafeInteger }[s.type];
+      if (!(typeOK ? typeOK(v) : typeof v === s.type)) return problem(`must be ${s.type}`);
+    }
+    if (Object.hasOwn(s, 'const') && v !== s.const) problem(`must be ${s.const}`);
+    if (s.enum && !s.enum.includes(v)) problem('unsupported value');
+    if (typeof v === 'string') {
+      const length = Array.from(v).length;
+      if (length < s.minLength || length > s.maxLength) problem('invalid string length');
+      if (s.pattern && !new RegExp(s.pattern, 'u').test(v)) problem('invalid string');
+      else if (s.format === 'aevf-glob' && !validateGlob(v)) problem('invalid policy glob');
+      else if (s.format === 'ed25519-pem' && !edPublicKey(v)) problem('must be an Ed25519 public key');
+    }
+    if (typeof v === 'number' && (v < s.minimum || v > s.maximum)) problem('outside allowed range');
+    if (Array.isArray(v)) {
+      if (v.length < s.minItems || v.length > s.maxItems) problem('invalid list length');
+      if (s.contains && !v.some(item => matches(item, s.contains))) problem('missing matching item');
+      const seen = new Set();
+      v.forEach((item, i) => {
+        const loc = `${where}[${i}]`;
+        // All uniqueItems arrays in these schemas contain only scalars.
+        if (s.uniqueItems && (item === null || typeof item !== 'object')) {
+          if (seen.has(item)) add(loc, 'duplicate value');
+          seen.add(item);
+        }
+        const shape = s.prefixItems?.[i] ?? s.items;
+        if (shape) visit(item, shape, loc, add);
+      });
+    }
+    if (isObject(v)) {
+      for (const key of s.required ?? []) if (!Object.hasOwn(v, key)) add(location(where, key), 'required');
+      for (const key of Object.keys(v)) {
+        const loc = location(where, key);
+        if (Object.hasOwn(s.properties ?? {}, key)) visit(v[key], s.properties[key], loc, add);
+        else if (s.additionalProperties === false) add(loc, 'unknown field');
+      }
+    }
+    for (const rule of s.allOf ?? []) if (matches(v, rule.if)) visit(v, rule.then, where, add);
+  }
+  visit(value, root, '', (where, message) => errors.push({ code, detail: `${where || name}: ${message}` }));
+  return [...new Map(errors.map(error => [error.detail, error])).values()];
+}
+
+export function recordEntries(values, field) {
+  return Array.isArray(values) ? Array.from(values.entries()).filter(([, item]) => isObject(item))
+    .map(([index, item]) => [item, `${field}[${index}]`]) : [];
+}
+
+export function checkUnique(entries, field, errors, code, normalize = v => v) {
+  const seen = new Set();
+  for (const [item, where] of entries) {
+    if (typeof item[field] !== 'string') continue;
+    const key = normalize(item[field]);
+    if (key === null) continue;
+    if (seen.has(key)) errors.push({ code, detail: `${where}.${field}: duplicate ${field}` });
+    seen.add(key);
+  }
+}
+
+/** Return every policy validation reason; no mutation or defaults. */
+export function validatePolicy(policy) {
+  const errors = validateShape(policy, schema, 'policy');
+  if (policy?.version === 1) return errors;
+  const rules = recordEntries(policy?.rules, 'rules');
+  if (isObject(policy?.fallback)) rules.push([policy.fallback, 'fallback']);
+  const keys = recordEntries(policy?.keys, 'keys');
+  const code = 'INVALID_POLICY';
+  for (const entries of [rules, keys, recordEntries(policy?.checks, 'checks')]) checkUnique(entries, 'id', errors, code);
+  checkUnique(keys, 'publicKey', errors, code, edPublicKey);
+  return errors;
+}
+
+export function outsidePath(cwd, path) {
+  const actual = realpathSync(resolve(path));
+  requireOutside(cwd, actual);
+  return actual;
+}
+export function requireOutside(cwd, actual) {
+  const rel = relative(cwd, actual);
+  if (!rel || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))) {
+    throw new Error('path must be outside the workspace');
+  }
+}
+
+export function outsideDirectory(cwd, path) {
+  // Resolve the nearest existing parent before creating directories (including junctions).
+  let parent = resolve(path);
+  while (true) {
+    try { lstatSync(parent); break; }
+    catch (error) { if (error.code !== 'ENOENT') throw error; parent = dirname(parent); }
+  }
+  requireOutside(cwd, resolve(realpathSync(parent), relative(parent, resolve(path))));
+  mkdirSync(resolve(path), { recursive: true });
+  const actual = outsidePath(cwd, path);
+  if (!statSync(actual).isDirectory()) throw new Error('logs path must be a directory');
+  return actual;
+}
+
+export function readOutside(cwd, file, maxSize = maxBytes) {
+  const path = outsidePath(cwd, file);
+  const stat = statSync(path);
+  if (!stat.isFile() || stat.size > maxSize) throw new Error('input must be a regular file within the size limit');
+  const bytes = readFileSync(path);
+  if (bytes.length > maxSize) throw new Error('input exceeds size limit');
+  return { path, bytes };
+}
+export function readPinned(cwd, file, hash, label) {
+  if (!file || !hash) throw new Error(`provide both --${label} and --${label}-sha256`);
+  const { path, bytes } = readOutside(cwd, file);
+  const digest = sha256(bytes);
+  if (digest !== hash) throw new Error(`${label} digest does not match the trusted pin`);
+  return { path, bytes, sha256: digest };
+}
+export function parseJSON(bytes) {
+  try { return JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)); }
+  catch { throw new Error('input must be valid UTF-8 JSON'); }
+}
+
+export function loadPolicy({ cwd, base, policyFile, policySha256, policyFromBase }) {
+  const pinned = policyFile !== undefined || policySha256 !== undefined;
+  if (pinned && policyFromBase !== undefined) throw new Error('choose exactly one policy source');
+  let bytes, digest, source;
+  if (pinned) {
+    const input = readPinned(cwd, policyFile, policySha256, 'policy');
+    bytes = input.bytes;
+    digest = input.sha256;
+    source = { mode: 'pinned', path: input.path };
+  } else {
+    const path = policyFromBase ?? repoPolicyPath;
+    if (!path || /[\\\x00-\x1f\x7f-\x9f]/u.test(path) || path.split('/').some(part => !part || part === '.' || part === '..')) {
+      throw new Error('base policy path must be a literal repo-relative path');
+    }
+    const entry = readBlob(cwd, base, path);
+    if (!entry) throw new Error(`AEVF policy not found in base at ${path}`);
+    bytes = entry.bytes;
+    if (bytes.length > maxBytes) throw new Error('base policy exceeds 256 KiB');
+    digest = sha256(bytes);
+    source = { mode: 'base', path, blob: entry.blob };
+  }
+  const policy = parseJSON(bytes);
+  const errors = validatePolicy(policy);
+  if (errors.length) throw new InputError(errors);
+  return { policy, bytes, sha256: digest, source };
+}
