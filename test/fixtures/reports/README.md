@@ -43,6 +43,13 @@ is this directory; pass Windows-style absolute paths for both. Run each set of c
   passing leaves; failing file entries (e.g. import errors) remain. A top-level passing leaf test
   deliberately named exactly like a matching file is indistinguishable and is not credited.
 
+  For `empty-describe.xml`, use `require('node:test').describe('g',()=>{});` in `suite.test.cjs`
+  and run `node --test --test-reporter=junit suite.test.cjs > "$out/node/empty-describe.xml"`
+  (exit 0). Node writes a passing-looking leaf for `g`, but reports zero tests and one suite.
+  The parser checks Node's summary after adjusting for file entries, omits passing suite leaves
+  only when they can be identified unambiguously, and retains skipped/todo suites as suppressed
+  results so they cannot pass policy.
+
   For `nested`, generate TAP from the following `suite.cjs` with
   `node --test --test-reporter=tap suite.cjs > "$out/node/nested.tap"` (exit 1):
 

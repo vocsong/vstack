@@ -73,7 +73,8 @@ export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime }) {
             // Never stat an arbitrary external path supplied by a report.
             return args.some(arg => !arg.startsWith('-') && relative(file, absolutePath(cwd, arg)) === '');
           }
-          return statSync(file, { throwIfNoEntry: false })?.isFile() ?? false;
+          try { return statSync(file, { throwIfNoEntry: false })?.isFile() ?? false; }
+          catch { return false; } // A test name need not be a valid or accessible path.
         };
       }
       if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(resolved)) {

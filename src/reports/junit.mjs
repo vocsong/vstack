@@ -6,6 +6,42 @@ const xmlSpace = /^[\t\r\n ]*$/;
 const isSuite = tag => tag === 'testsuite' || tag === 'testsuites';
 const tally = () => ({ tests: 0, synthetic: 0, errors: 0, failures: 0, skipped: 0 });
 const tallyKeys = Object.keys(tally());
+const nodeStatuses = ['pass', 'fail', 'skipped', 'todo', 'cancelled'];
+const nodeCounters = /^(tests|suites|pass|fail|skipped|todo|cancelled) (\d+)$/;
+const nodeCancellations = new Set(['cancelledByParent', 'testAborted', 'parentAlreadyFinished', 'testTimeoutFailure']);
+
+function reconcileNode(inventory, leaves, summary, suites, isTestFile) {
+  if (['tests', 'suites', ...nodeStatuses].some(key => !Number.isSafeInteger(summary[key]))) return null;
+  const omitted = new Set();
+  const candidates = { pass: [], skipped: [], todo: [] };
+  for (const { result, classname, nodeStatus, bare, fileName } of leaves) {
+    if (nodeStatus) result.status = nodeStatus;
+    if (classname !== 'test') continue;
+    if (result.status === 'pass' && bare) {
+      if (fileName && isTestFile?.(fileName)) omitted.add(result);
+      else candidates.pass.push(result);
+    } else if (result.status === 'skipped' || result.status === 'todo') {
+      candidates[result.status].push(result);
+    }
+  }
+  summary.tests -= omitted.size;
+  summary.pass -= omitted.size;
+  const counts = countInventory(inventory.filter(result => !omitted.has(result)));
+  let leafSuites = 0;
+  for (const status of nodeStatuses) {
+    const extra = counts[status] - summary[status];
+    if (summary[status] < 0 || extra < 0 || extra > (candidates[status]?.length ?? 0)) return null;
+    if (status === 'pass' && extra) {
+      // Empty describes and ordinary passing tests have the same XML shape.
+      if (extra !== candidates.pass.length) return null;
+      for (const result of candidates.pass) omitted.add(result);
+    }
+    // Validate suppressed suites against Node's totals but retain them for policy checks.
+    leafSuites += extra;
+  }
+  if (counts.tests - leafSuites !== summary.tests || suites + leafSuites !== summary.suites) return null;
+  return inventory.filter(result => !omitted.has(result));
+}
 
 function decode(value) {
   return value.replace(/&(?:amp|lt|gt|quot|apos|#[0-9]+|#x[\da-fA-F]+);|&/g, ref => {
@@ -31,8 +67,8 @@ function declared(attrs, key) {
 /** Read the JUnit subset without resolving external entities or building an XML DOM. */
 export function parse(text, { isTestFile } = {}) {
   if (Buffer.byteLength(text) > maxReportBytes) return null;
-  const stack = [], inventory = [];
-  const nodeReport = isTestFile && /^\t<!-- suites \d+ -->\r?$/m.test(text);
+  const stack = [], leaves = [], summary = Object.create(null);
+  let inventory = [], suites = 0, duplicateCounter = false;
   const tag = /<(\/?)([\w:.-]+)([^<>]*?)>/y;
   // Quoted attribute values may themselves contain `>`.
   const open = /<([\w:.-]+)((?:[\t\r\n ]+[\w:.-]+[\t\r\n ]*=[\t\r\n ]*(?:"[^"<]*"|'[^'<]*'))*)[\t\r\n ]*(\/?)>/y;
@@ -43,12 +79,13 @@ export function parse(text, { isTestFile } = {}) {
     const entry = stack.pop(), parent = stack.at(-1);
     if (entry.tag === 'testcase') {
       const status = entry.errors || entry.failures ? 'fail' : entry.skipped ? 'skipped' : 'pass';
-      if (!(nodeReport && stack.length === 1 && parent.tag === 'testsuites' && status === 'pass' &&
-            entry.attrs.classname === 'test' && !entry.hasChildren && isTestFile(entry.attrs.name))) {
-        inventory.push({ name: entry.name, status });
-      }
+      const result = { name: entry.name, status };
+      inventory.push(result);
+      leaves.push({ result, classname: entry.attrs.classname, nodeStatus: entry.nodeStatus,
+        bare: !entry.hasChildren, fileName: stack.length === 1 && parent.tag === 'testsuites' ? entry.attrs.name : undefined });
       entry.skipped = Number(status === 'skipped');
     } else if (isSuite(entry.tag)) {
+      if (parent) suites++;
       const tests = declared(entry.attrs, 'tests');
       const failures = declared(entry.attrs, 'failures');
       const skipped = declared(entry.attrs, 'skipped');
@@ -90,6 +127,14 @@ export function parse(text, { isTestFile } = {}) {
         const [prefix, end] = special;
         const stop = text.indexOf(end, i + prefix.length);
         if (stop < 0 || prefix === '<![CDATA[' && !stack.length) return null;
+        if (prefix === '<!--' && stack.length === 1 && stack[0].tag === 'testsuites') {
+          const counter = nodeCounters.exec(text.slice(i + prefix.length, stop).trim());
+          if (counter) {
+            const [, key, value] = counter;
+            duplicateCounter ||= Object.hasOwn(summary, key);
+            summary[key] = Number(value);
+          }
+        }
         i = stop + end.length;
         continue;
       }
@@ -127,21 +172,31 @@ export function parse(text, { isTestFile } = {}) {
       if (parent?.tag === 'testcase' || isSuite(parent?.tag)) {
         if (name === 'error' || name === 'failure') {
           const key = name === 'error' ? 'errors' : 'failures';
-          if (parent.tag === 'testcase') parent[key] = 1;
-          else {
+          if (parent.tag === 'testcase') {
+            parent[key] = 1;
+            if (name === 'failure' && nodeCancellations.has(attrs.type)) parent.nodeStatus ??= 'cancelled';
+          } else {
             parent[key]++;
             parent.synthetic++;
             parent.direct[key]++;
             parent.direct.synthetic++;
             inventory.push({ name: `${parent.attrs.name || parent.tag} > [suite ${name}]`, status: 'fail' });
           }
-        } else if (name === 'skipped' && parent.tag === 'testcase') parent.skipped = 1;
+        } else if (name === 'skipped' && parent.tag === 'testcase') {
+          parent.skipped = 1;
+          if (attrs.type === 'todo') parent.nodeStatus = 'todo';
+        }
       }
       if (parent) parent.hasChildren = true;
       stack.push(entry);
       if (selfClosed) close();
     }
-    return rootSeen && !stack.length ? { counts: countInventory(inventory), inventory } : null;
+    if (!rootSeen || stack.length) return null;
+    if (Object.hasOwn(summary, 'suites') || ['tests', 'pass', 'fail'].every(key => Object.hasOwn(summary, key))) {
+      if (duplicateCounter) return null;
+      inventory = reconcileNode(inventory, leaves, summary, suites, isTestFile);
+    }
+    return inventory ? { counts: countInventory(inventory), inventory } : null;
   } catch {
     return null;
   }

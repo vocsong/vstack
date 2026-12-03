@@ -71,6 +71,15 @@ test('AC-06: real Vitest stdout reports fail closed even when the command exits 
 });
 
 for (const format of ['tap', 'junit']) {
+  test(`Node ${format} passes with a 300-character top-level test name`, async t => {
+    const ctx = setup(t);
+    const name = 'x'.repeat(300);
+    writeFileSync(join(ctx.cwd, 'suite.test.cjs'), `require('node:test')(${JSON.stringify(name)}, () => {});`);
+    const result = await executeCheck(check(format, ['node', '--test', `--test-reporter=${format}`, 'suite.test.cjs']), ctx);
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.status, 'PASS');
+    assert.equal(result.counts?.pass, 1);
+  });
   for (const arg of ['relative', 'absolute', 'discovery']) {
     test(`Node ${format} reports zero collected tests for an empty file (${arg})`, async t => {
       const ctx = setup(t);
@@ -106,6 +115,15 @@ for (const format of ['tap', 'junit']) {
     });
   }
 }
+
+test('Node JUnit fails an empty describe with zero collected tests', async t => {
+  const ctx = setup(t);
+  writeFileSync(join(ctx.cwd, 'suite.test.cjs'), `require('node:test').describe('g',()=>{});`);
+  const result = await executeCheck(check('junit', ['node', '--test', '--test-reporter=junit', 'suite.test.cjs']), ctx);
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.counts?.tests, 0);
+  assert.equal(result.status, 'FAIL');
+});
 
 test('real nested Node JUnit passes or fails based on its testcases', async t => {
   const ctx = setup(t);

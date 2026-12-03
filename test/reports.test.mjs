@@ -11,7 +11,7 @@ const expected = {
   node: {
     'pass.xml': [item('test > works')], 'pass.tap': [item('works')],
     'skipped.xml': [item('test > skipped', 'skipped')], 'skipped.tap': [item('skipped', 'skipped')],
-    'zero.xml': [], 'zero.tap': [], 'empty-file.xml': [], 'empty-file.tap': [],
+    'zero.xml': [], 'zero.tap': [], 'empty-file.xml': [], 'empty-file.tap': [], 'empty-describe.xml': [],
     'fail.xml': [item('test > fails', 'fail')], 'fail.tap': [item('fails', 'fail')],
     'import.xml': [item('test > suite.test.cjs', 'fail')], 'import.tap': [item('suite.test.cjs', 'fail')],
     'nested.xml': [item('test > direct'), item('test > first'), item('test > second')],
@@ -50,6 +50,19 @@ for (const [tool, files] of Object.entries(expected)) {
     });
   }
 }
+
+test('Node JUnit rejects inconsistent or ambiguous summary counts', () => {
+  const report = readFileSync(new URL('node/empty-describe.xml', root), 'utf8');
+  for (const text of [report.replace('<!-- suites 1 -->', '<!-- suites 0 -->'),
+    report.replace('<!-- pass 0 -->', '<!-- pass 1 -->'),
+    report.replace('<!-- skipped 0 -->', '<!-- skipped 1 -->'),
+    report.replace('<!-- todo 0 -->', '<!-- todo 0 -->\n\t<!-- todo 0 -->'),
+    report.replace('<!-- cancelled 0 -->', ''),
+    report.replace('<!-- tests 0 -->', '<testcase name="another" classname="test"/>\n\t<!-- tests 1 -->')
+      .replace('<!-- pass 0 -->', '<!-- pass 1 -->')]) {
+    assert.equal(xml(text), null);
+  }
+});
 
 test('JUnit recognizes nested suites, entity references and only direct testcase markers', () => {
   const report = xml(`<testsuites><testsuite><testsuite><testcase classname='a &amp; b'
