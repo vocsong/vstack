@@ -1,0 +1,681 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AEVF policy",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "protected",
+    "rules",
+    "fallback",
+    "checks",
+    "keys"
+  ],
+  "properties": {
+    "version": {
+      "const": 2
+    },
+    "protected": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^(?!\\/)(?!.*\\/\\/)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))[^\\\\\\u0000-\\u001f\\u007f-\\u009f]+(?<!\\/)$(?![\\s\\S])",
+        "format": "aevf-glob"
+      }
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
+    },
+    "fallback": {
+      "$ref": "#/$defs/fallback"
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/check"
+      }
+    },
+    "keys": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/key"
+      }
+    },
+    "independence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "agentReviewMaxLevel": {
+          "enum": [
+            "V0",
+            "V1",
+            "V2",
+            "V3",
+            "V4"
+          ]
+        }
+      }
+    }
+  },
+  "$defs": {
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "paths",
+        "level",
+        "require"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$(?![\\s\\S])"
+        },
+        "level": {
+          "enum": [
+            "V0",
+            "V1",
+            "V2",
+            "V3",
+            "V4"
+          ]
+        },
+        "require": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$(?![\\s\\S])"
+          }
+        },
+        "approvals": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "reviewer",
+              "approver",
+              "runner",
+              "agent-controller",
+              "policy-owner"
+            ]
+          }
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "rationale": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "paths": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(?!\\/)(?!.*\\/\\/)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))[^\\\\\\u0000-\\u001f\\u007f-\\u009f]+(?<!\\/)$(?![\\s\\S])",
+            "format": "aevf-glob"
+          }
+        }
+      }
+    },
+    "fallback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "level",
+        "require"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$(?![\\s\\S])"
+        },
+        "level": {
+          "enum": [
+            "V0",
+            "V1",
+            "V2",
+            "V3",
+            "V4"
+          ]
+        },
+        "require": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$(?![\\s\\S])"
+          }
+        },
+        "approvals": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "reviewer",
+              "approver",
+              "runner",
+              "agent-controller",
+              "policy-owner"
+            ]
+          }
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "rationale": {
+          "type": "string",
+          "maxLength": 2000
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kinds",
+        "level",
+        "source"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$(?![\\s\\S])"
+        },
+        "kinds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "build",
+              "lint",
+              "types",
+              "unit",
+              "regression",
+              "integration",
+              "contract",
+              "negative",
+              "security",
+              "resilience",
+              "formal",
+              "fault",
+              "release"
+            ]
+          }
+        },
+        "level": {
+          "enum": [
+            "V0",
+            "V1",
+            "V2",
+            "V3",
+            "V4"
+          ]
+        },
+        "controls": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "REQ-01",
+              "REQ-02",
+              "REQ-03",
+              "REQ-04",
+              "REQ-05",
+              "REQ-06",
+              "REQ-07",
+              "REQ-08",
+              "REQ-09",
+              "REQ-10",
+              "ARC-01",
+              "ARC-02",
+              "ARC-03",
+              "ARC-04",
+              "ARC-05",
+              "ARC-06",
+              "ARC-07",
+              "ARC-08",
+              "ARC-09",
+              "ARC-10",
+              "COD-01",
+              "COD-02",
+              "COD-03",
+              "COD-04",
+              "COD-05",
+              "COD-06",
+              "COD-07",
+              "COD-08",
+              "COD-09",
+              "COD-10",
+              "COD-11",
+              "COD-12",
+              "COD-13",
+              "COD-14",
+              "FUN-01",
+              "FUN-02",
+              "FUN-03",
+              "FUN-04",
+              "FUN-05",
+              "FUN-06",
+              "FUN-07",
+              "FUN-08",
+              "FUN-09",
+              "FUN-10",
+              "FUN-11",
+              "FUN-12",
+              "FUN-13",
+              "FUN-14",
+              "FUN-15",
+              "FUN-16",
+              "INT-01",
+              "INT-02",
+              "INT-03",
+              "INT-04",
+              "INT-05",
+              "INT-06",
+              "INT-07",
+              "INT-08",
+              "INT-09",
+              "INT-10",
+              "INT-11",
+              "INT-12",
+              "REG-01",
+              "REG-02",
+              "REG-03",
+              "REG-04",
+              "REG-05",
+              "REG-06",
+              "REG-07",
+              "REG-08",
+              "REG-09",
+              "REG-10",
+              "REG-11",
+              "REG-12",
+              "REG-13",
+              "REG-14",
+              "REG-15",
+              "REG-16",
+              "SEC-01",
+              "SEC-02",
+              "SEC-03",
+              "SEC-04",
+              "SEC-05",
+              "SEC-06",
+              "SEC-07",
+              "SEC-08",
+              "SEC-09",
+              "SEC-10",
+              "SEC-11",
+              "SEC-12",
+              "SEC-13",
+              "SEC-14",
+              "SEC-15",
+              "SEC-16",
+              "SEC-17",
+              "SEC-18",
+              "SEC-19",
+              "SEC-20",
+              "PER-01",
+              "PER-02",
+              "PER-03",
+              "PER-04",
+              "PER-05",
+              "PER-06",
+              "PER-07",
+              "PER-08",
+              "PER-09",
+              "PER-10",
+              "PER-11",
+              "PER-12",
+              "PER-13",
+              "REL-01",
+              "REL-02",
+              "REL-03",
+              "REL-04",
+              "REL-05",
+              "REL-06",
+              "REL-07",
+              "REL-08",
+              "REL-09",
+              "REL-10",
+              "REL-11",
+              "REL-12",
+              "REL-13",
+              "REL-14",
+              "REL-15",
+              "REL-16",
+              "DAT-01",
+              "DAT-02",
+              "DAT-03",
+              "DAT-04",
+              "DAT-05",
+              "DAT-06",
+              "DAT-07",
+              "DAT-08",
+              "DAT-09",
+              "DAT-10",
+              "DAT-11",
+              "DAT-12",
+              "UX-01",
+              "UX-02",
+              "UX-03",
+              "UX-04",
+              "UX-05",
+              "UX-06",
+              "UX-07",
+              "UX-08",
+              "UX-09",
+              "UX-10",
+              "UX-11",
+              "FOR-01",
+              "FOR-02",
+              "FOR-03",
+              "FOR-04",
+              "FOR-05",
+              "FOR-06",
+              "FOR-07",
+              "FOR-08",
+              "FOR-09",
+              "FOR-10",
+              "OPS-01",
+              "OPS-02",
+              "OPS-03",
+              "OPS-04",
+              "OPS-05",
+              "OPS-06",
+              "OPS-07",
+              "OPS-08",
+              "OPS-09",
+              "OPS-10",
+              "OPS-11",
+              "OPS-12",
+              "OPS-13",
+              "AI-01",
+              "AI-02",
+              "AI-03",
+              "AI-04",
+              "AI-05",
+              "AI-06",
+              "AI-07",
+              "AI-08",
+              "AI-09",
+              "AI-10",
+              "AI-11",
+              "AI-12",
+              "AI-13",
+              "AI-14",
+              "AI-15",
+              "AI-16",
+              "AI-17",
+              "AI-18",
+              "AI-19",
+              "AI-20",
+              "AI-21",
+              "AI-22",
+              "AI-23",
+              "AI-24",
+              "AGT-01",
+              "AGT-02",
+              "AGT-03",
+              "AGT-04",
+              "AGT-05",
+              "AGT-06",
+              "AGT-07",
+              "AGT-08",
+              "AGT-09",
+              "AGT-10",
+              "AGT-11",
+              "AGT-12",
+              "AGT-13",
+              "AGT-14",
+              "AGT-15",
+              "AGT-16",
+              "AGT-17",
+              "AGT-18",
+              "AGT-19",
+              "AGT-20"
+            ]
+          }
+        },
+        "source": {
+          "enum": [
+            "run",
+            "attested"
+          ]
+        },
+        "argv": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "maxLength": 4096,
+            "pattern": "^[^\\u0000]*$"
+          },
+          "maxItems": 40,
+          "prefixItems": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "pattern": "^[^\\u0000]*$"
+            }
+          ]
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 900000
+        },
+        "report": {
+          "enum": [
+            "exit",
+            "tap",
+            "junit",
+            "json"
+          ]
+        },
+        "minTests": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "inputs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(?!\\/)(?!.*\\/\\/)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))[^\\\\\\u0000-\\u001f\\u007f-\\u009f]+(?<!\\/)$(?![\\s\\S])",
+            "format": "aevf-glob"
+          }
+        },
+        "needs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$(?![\\s\\S])"
+          }
+        },
+        "attestedBy": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "reviewer",
+              "approver",
+              "runner",
+              "agent-controller",
+              "policy-owner"
+            ]
+          },
+          "minItems": 1
+        },
+        "procedure": {
+          "type": "string"
+        },
+        "waivable": {
+          "type": "boolean"
+        },
+        "inventory": {
+          "enum": [
+            "off",
+            "baseline"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "rationale": {
+          "type": "string",
+          "maxLength": 2000
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "source"
+            ],
+            "properties": {
+              "source": {
+                "const": "run"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "argv",
+              "timeoutMs",
+              "report"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "source"
+            ],
+            "properties": {
+              "source": {
+                "const": "attested"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "attestedBy"
+            ],
+            "properties": {
+              "argv": false
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kinds"
+            ],
+            "properties": {
+              "kinds": {
+                "contains": {
+                  "enum": [
+                    "unit",
+                    "regression",
+                    "integration",
+                    "contract",
+                    "negative",
+                    "security",
+                    "resilience",
+                    "formal",
+                    "fault",
+                    "release"
+                  ]
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "report": {
+                "enum": [
+                  "tap",
+                  "junit",
+                  "json"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "minTests"
+            ]
+          },
+          "then": {
+            "required": [
+              "report"
+            ],
+            "properties": {
+              "report": {
+                "enum": [
+                  "tap",
+                  "junit",
+                  "json"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "roles",
+        "publicKey"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$(?![\\s\\S])"
+        },
+        "roles": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "reviewer",
+              "approver",
+              "runner",
+              "agent-controller",
+              "policy-owner"
+            ]
+          },
+          "minItems": 1
+        },
+        "publicKey": {
+          "type": "string",
+          "pattern": "^-----BEGIN PUBLIC KEY-----\\r?\\n[A-Za-z0-9+/=\\r\\n]+-----END PUBLIC KEY-----\\s*$",
+          "format": "ed25519-pem"
+        }
+      }
+    }
+  }
+}

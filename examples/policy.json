@@ -1,25 +1,18 @@
 {
-  "version": 1,
-  "protected": [
-    ".github/",
-    "AGENTS.md"
+  "version": 2,
+  "protected": [".github/**", "AGENTS.md"],
+  "rules": [
+    { "id": "source", "paths": ["src/**"], "level": "V1", "require": [] },
+    { "id": "auth", "paths": ["src/auth/**"], "level": "V3", "require": [] }
   ],
-  "risk": [
-    {
-      "prefix": "src/",
-      "level": "V1"
-    },
-    {
-      "prefix": "src/auth/",
-      "level": "V3"
-    }
-  ],
-  "reviewers": [],
+  "fallback": { "id": "default", "level": "V0", "require": [] },
+  "keys": [],
   "checks": [
     {
       "id": "docs-check",
-      "kind": "lint",
+      "kinds": ["lint"],
       "level": "V0",
+      "source": "run",
       "argv": [
         "node",
         "-e",
