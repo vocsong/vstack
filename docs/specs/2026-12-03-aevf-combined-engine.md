@@ -52,8 +52,10 @@ Defaults (object to any):
 - Report formats: `exit`, Node `tap`, `junit` (XML; covers Vitest, Playwright, pytest, Jest via
   reporters) and `json` (Jest/Vitest JSON shape). A `{report}` token in argv becomes a fresh file
   path outside the workspace that the reporter writes.
-- On Windows, argv[0] `node` resolves to `process.execPath`; an argv[0] resolving to a `.cmd`/`.bat`
-  shim is an ERROR (`SHELL_SHIM_UNSUPPORTED`) naming the path and suggesting `node <entry.js>`.
+- argv[0] `node` resolves to `process.execPath` on every platform. Bare command names (and `git`)
+  resolve through `PATH` only — never the workspace (`src/exec.mjs`). On Windows an argv[0]
+  resolving to a `.cmd`/`.bat` shim is an ERROR (`SHELL_SHIM_UNSUPPORTED`) naming the path and
+  suggesting `node <entry.js>`.
 - Checks may name spec control IDs (`controls: ["FUN-01"]`), validated against a shipped catalogue
   of the 217 IDs; kinds have a default control mapping.
 - AEVF never merges, deploys or writes branch protection.
@@ -159,7 +161,11 @@ Exact arguments and return shapes live **only** in "Hook signatures (binding)" b
 | `src/inventory.mjs` | `compareInventory` | S4 |
 | `src/replay.mjs` | `replay` | S4 |
 | `src/plan.mjs` | `plan` | S1 |
-| `src/verify.mjs`, `src/policy.mjs`, `src/task.mjs`, `src/glob.mjs`, `src/git.mjs`, `src/exit.mjs`, `src/catalog.mjs` | pipeline, validation, helpers | S1 (changes later go through the lead) |
+| `src/verify.mjs`, `src/policy.mjs`, `src/task.mjs`, `src/glob.mjs`, `src/git.mjs`, `src/exec.mjs`, `src/exit.mjs`, `src/catalog.mjs` | pipeline, validation, helpers | S1 (changes later go through the lead) |
+
+S1's tests that pin stub behaviour (`NOT_IMPLEMENTED` for junit/json reports, attestations,
+carry-forward, inventory) belong to the slice that replaces the stub: S2, S3 and S4 may edit or
+move exactly those tests in `test/verify.test.mjs` without asking the lead.
 
 ### Hook signatures (binding)
 
