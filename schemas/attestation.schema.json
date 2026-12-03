@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AEVF attestation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "keyId", "signature", "payload"],
+  "properties": {
+    "version": { "const": 2 },
+    "keyId": { "$ref": "#/$defs/id" },
+    "signature": { "$ref": "#/$defs/signature" },
+    "payload": { "$ref": "#/$defs/payload" }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$" },
+    "oid": { "type": "string", "pattern": "^[0-9a-f]{40}(?:[0-9a-f]{24})?$" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "signature": { "type": "string", "minLength": 88, "maxLength": 88, "pattern": "^[A-Za-z0-9+/]{85}[AQgw]==$" },
+    "text": { "type": "string", "minLength": 1 },
+    "count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "binding": {
+      "type": "object", "additionalProperties": false,
+      "required": ["base", "candidate", "patchId", "policySha256", "taskSha256"],
+      "properties": {
+        "base": { "$ref": "#/$defs/oid" }, "candidate": { "$ref": "#/$defs/oid" }, "patchId": { "$ref": "#/$defs/oid" },
+        "policySha256": { "$ref": "#/$defs/sha256" }, "taskSha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "counts": {
+      "type": "object", "additionalProperties": false,
+      "required": ["tests", "pass", "fail", "skipped", "todo", "cancelled"],
+      "properties": {
+        "tests": { "$ref": "#/$defs/count" }, "pass": { "$ref": "#/$defs/count" }, "fail": { "$ref": "#/$defs/count" },
+        "skipped": { "$ref": "#/$defs/count" }, "todo": { "$ref": "#/$defs/count" }, "cancelled": { "$ref": "#/$defs/count" }
+      }
+    },
+    "payload": {
+      "type": "object", "additionalProperties": false,
+      "required": ["type", "binding"],
+      "properties": {
+        "type": { "enum": ["review", "agent-review", "evidence", "waiver", "approval"] },
+        "binding": { "$ref": "#/$defs/binding" },
+        "role": { "enum": ["reviewer", "approver", "runner", "agent-controller", "policy-owner"] },
+        "reviewer": {
+          "type": "object", "additionalProperties": false, "required": ["harness", "model", "family"],
+          "properties": { "harness": { "$ref": "#/$defs/text" }, "model": { "$ref": "#/$defs/text" }, "family": { "$ref": "#/$defs/text" } }
+        },
+        "blocking": { "$ref": "#/$defs/count" }, "findingsSha256": { "$ref": "#/$defs/sha256" },
+        "check": { "$ref": "#/$defs/id" }, "status": { "enum": ["PASS", "FAIL"] },
+        "inputsSha256": { "$ref": "#/$defs/sha256" }, "definitionSha256": { "$ref": "#/$defs/sha256" },
+        "counts": { "$ref": "#/$defs/counts" }, "ref": { "$ref": "#/$defs/text" },
+        "reason": { "$ref": "#/$defs/text" }, "rule": { "$ref": "#/$defs/id" }
+      },
+      "allOf": [
+        { "if": { "properties": { "type": { "const": "review" } } },
+          "then": { "required": ["role"], "additionalProperties": false,
+            "properties": { "type": {}, "binding": {}, "role": { "enum": ["reviewer", "approver"] } } } },
+        { "if": { "properties": { "type": { "const": "agent-review" } } },
+          "then": { "required": ["reviewer", "blocking", "findingsSha256"], "additionalProperties": false,
+            "properties": { "type": {}, "binding": {}, "reviewer": {}, "blocking": {}, "findingsSha256": {} } } },
+        { "if": { "properties": { "type": { "const": "evidence" } } },
+          "then": { "required": ["check", "status", "inputsSha256", "definitionSha256", "ref"], "additionalProperties": false,
+            "properties": { "type": {}, "binding": {}, "check": {}, "status": {}, "inputsSha256": {}, "definitionSha256": {}, "counts": {}, "ref": {} } } },
+        { "if": { "properties": { "type": { "const": "waiver" } } },
+          "then": { "required": ["check", "reason"], "additionalProperties": false,
+            "properties": { "type": {}, "binding": {}, "check": {}, "reason": {} } } },
+        { "if": { "properties": { "type": { "const": "approval" } } },
+          "then": { "required": ["role", "rule"], "additionalProperties": false,
+            "properties": { "type": {}, "binding": {}, "role": {}, "rule": {} } } }
+      ]
+    }
+  }
+}

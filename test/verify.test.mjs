@@ -497,7 +497,7 @@ test('V2 plan requires independent review even with passing multi-kind TAP and s
   const { report, code } = cliRun(i, 'verify', { extra: ['--attestations', file, '--attestations', file] });
   assert.equal(code, 2);
   assert.equal(report.checks[1].counts.pass, 1);
-  assert.equal(report.reasons.filter(r => r.code === 'NOT_IMPLEMENTED' && r.detail.startsWith('attestations[')).length, 2);
+  assert.equal(report.reasons.filter(r => r.code === 'INVALID_ATTESTATION' && r.detail.startsWith('attestations[')).length, 2);
   assert.ok(report.reasons.some(r => r.code === 'REVIEW_MISSING'));
   assert.ok(report.attestations.every(a => !a.accepted));
 });
@@ -522,26 +522,29 @@ test('missing needs and attested checks are NOT_RUN; later reporter formats are 
   }
 });
 
-test('verify blocks when a carry report is supplied before carry-forward is implemented', ctx => {
+test('verify reruns checks in an unsigned carry report and keeps the rejection reason', ctx => {
   const r = repo(ctx), i = inputs(r);
   const file = join(r.root, 'carry.json');
-  writeFileSync(file, '{}');
+  writeFileSync(file, JSON.stringify({ checks: [{ id: 'lint', status: 'PASS' }] }));
   const { report, code } = cliRun(i, 'verify', { extra: ['--carry', file] });
-  assert.equal(code, 2);
-  assert.equal(report.outcome, 'BLOCKED');
-  assert.ok(report.reasons.some(r => r.code === 'NOT_IMPLEMENTED' && /carryForward/.test(r.detail)));
+  assert.equal(code, 0);
+  assert.equal(report.checks[0].source, 'run');
+  assert.ok(report.reasons.some(r => r.code === 'UNSIGNED_REPORT' && r.check === 'lint'));
 });
 
 test('verify forwards optional files and runner key, and refuses workspace log paths', ctx => {
-  const r = repo(ctx), i = inputs(r);
+  const r = repo(ctx), p = policy();
   const file = join(r.root, 'runner.pem');
-  const key = generateKeyPairSync('ed25519').privateKey;
-  writeFileSync(file, key.export({ type: 'pkcs8', format: 'pem' }));
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  p.keys.push({ id: 'ci', roles: ['runner'], publicKey: publicKey.export({ type: 'spki', format: 'pem' }) });
+  const i = inputs(r, p);
+  writeFileSync(file, privateKey.export({ type: 'pkcs8', format: 'pem' }));
   const { report, code } = cliRun(i, 'verify', { extra: ['--runner-key', file, '--runner-key-id', 'ci',
     '--logs', join(r.root, 'external', 'logs'), '--available', 'some-capability'] });
-  assert.equal(code, 2);
+  assert.equal(code, 0);
   assert.equal(report.checks[0].status, 'PASS');
-  assert.deepEqual(report.reasons.map(r => r.code), ['NOT_IMPLEMENTED']);
+  assert.equal(report.signature.keyId, 'ci');
+  assert.deepEqual(report.reasons, []);
   const workspaceLogs = join(r.cwd, 'logs');
   const denied = cliRun(i, 'verify', { extra: ['--logs', workspaceLogs] });
   assert.equal(denied.code, 2);
@@ -557,7 +560,7 @@ test('stub commands, version and help use the vstack surface', () => {
   for (const name of ['attest', 'gate', 'replay']) {
     const proc = invoke(name);
     assert.equal(proc.status, 2);
-    assert.equal(JSON.parse(proc.stdout).reasons[0].code, 'NOT_IMPLEMENTED');
+    assert.equal(JSON.parse(proc.stdout).reasons[0].code, name === 'replay' ? 'NOT_IMPLEMENTED' : 'INVALID_INPUT');
   }
   assert.equal(invoke('sign-review').status, 2);
 });

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createPrivateKey } from 'node:crypto';
+import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { captureGitState, git, GitGuardError, patchId, readBlob, recheckGitState, snapshot, treeEntry, withGitRun, workspaceRoot } from './git.mjs';
 import { InputError, loadPolicy, outsideDirectory, parseJSON, readOutside, repoPolicyPath, requireOutside, validatePolicy } from './policy.mjs';
 import { loadTask } from './task.mjs';
@@ -141,6 +141,11 @@ async function verify(options, cleanupGitHome) {
           }
           const key = createPrivateKey(readOutside(cwd, options.runnerKey).bytes);
           if (key.asymmetricKeyType !== 'ed25519') throw new Error('runner key must be Ed25519');
+          const entry = policy?.keys?.find(entry => entry.id === options.runnerKeyId && entry.roles.includes('runner'));
+          if (!entry || !createPublicKey(key).equals(createPublicKey(entry.publicKey))) {
+            reasons.push({ code: 'RUNNER_KEY_MISMATCH', detail: 'runner key must match an allowlisted runner in the applied policy' });
+            return undefined;
+          }
           return { key, keyId: options.runnerKeyId };
         });
       }
@@ -182,10 +187,20 @@ async function verify(options, cleanupGitHome) {
           }
           let result;
           if (runnable) {
-            try { result = carryForward(carries, check, fp, { policy }); }
-            catch (error) { hookFailed(error, 'carryForward', check.id); }
+            for (const report of carries) {
+              try {
+                const carried = carryForward([report], check, fp, { policy });
+                if (!carried) continue;
+                if (carried.status !== 'PASS') {
+                  reasons.push({ code: carried.reason, check: check.id, detail: `${check.id}: carry ${carried.status} (${carried.reason})` });
+                  if (options.execute !== false) continue;
+                }
+                if (!result || (result.status !== 'PASS' && carried.status === 'PASS') ||
+                    (result.status === 'NOT_RUN' && carried.status === 'STALE')) result = carried;
+              } catch (error) { hookFailed(error, 'carryForward', check.id); }
+            }
           }
-          if (!result && runnable && check.source === 'run' && !requiresAttestation) {
+          if (!result && runnable && options.execute !== false && check.source === 'run' && !requiresAttestation) {
             try { result = await executeCheck(check, runnerOptions); }
             catch (error) { hookFailed(error, 'executeCheck', check.id); }
             try {
@@ -204,7 +219,7 @@ async function verify(options, cleanupGitHome) {
           }
           result = { ...(result ?? { ...identity, status: 'NOT_RUN' }), ...fp };
           report.checks.push(result);
-          if (runnable && check.inventory === 'baseline') {
+          if (runnable && options.execute !== false && check.inventory === 'baseline') {
             const runCheck = (baselineCheck, context) => executeCheck(baselineCheck, {
               ...runnerOptions, ...(typeof context === 'string' ? { cwd: context } : context),
             });
@@ -215,12 +230,33 @@ async function verify(options, cleanupGitHome) {
       }
       if (taskInput && prepared.plan) {
         try {
-          const verified = verifyAttestations(envelopes, { policy, task, binding, plan: p });
+          const fingerprints = new Map(report.checks.map(result => [result.id, result]));
+          const verified = verifyAttestations(envelopes, { policy, task, binding, plan: { ...p, fingerprints } });
           accepted = verified.accepted;
           reasons.push(...verified.reasons);
+          const evidence = new Map(), waivers = new Map();
+          for (const { type, payload } of accepted) {
+            if (type === 'waiver') waivers.set(payload.check, payload);
+            if (type === 'evidence' && (!evidence.has(payload.check) || payload.status === 'FAIL')) evidence.set(payload.check, payload);
+          }
+          report.checks = report.checks.map(result => {
+            const waiver = waivers.get(result.id);
+            if (waiver) return { ...result, status: 'WAIVED', reason: waiver.reason };
+            const attested = evidence.get(result.id);
+            // An attested PASS cannot hide a failure observed in this run.
+            if (!attested || (attested.status === 'PASS' && ['FAIL', 'ERROR'].includes(result.status)) || result.status === 'BLOCKED') return result;
+            const { id, kinds, definitionSha256, inputsSha256 } = result;
+            return { id, kinds, definitionSha256, inputsSha256, source: 'attested', status: attested.status,
+              ...(attested.counts ? { counts: attested.counts } : {}) };
+          });
         } catch (error) { hookFailed(error, 'verifyAttestations'); }
       }
-      report.attestations = attestationsFor(envelopes, accepted);
+      // Match each accepted payload by identity, not by the claims of another envelope.
+      const byPayload = new Map(accepted.map(item => [item.payload, item]));
+      report.attestations = envelopes.flatMap(envelope => {
+        const item = byPayload.get(envelope?.payload);
+        return attestationsFor([envelope], item ? [item] : []);
+      });
     }
   } catch (error) { hookFailed(error, 'verify'); }
   finally {
