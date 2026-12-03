@@ -159,6 +159,41 @@ stdout/stderr; full output goes to `--logs DIR` (outside the workspace) when giv
 | `src/replay.mjs` | `replay(opts) → Promise<{result: "CONFIRMED"\|"INCONCLUSIVE", …}>` | S4 |
 | `src/verify.mjs`, `src/plan.mjs`, `src/policy.mjs`, `src/task.mjs`, `src/glob.mjs`, `src/git.mjs`, `src/exit.mjs`, `src/catalog.mjs` | pipeline, planner, validation | S1 (changes later go through the lead) |
 
+### Hook signatures (binding)
+
+All hashes are lowercase hex SHA-256. `Reason` is `{code, detail, check?}`. Keys are Node
+`KeyObject`s; `verify.mjs` reads PEM files (outside the workspace) and passes `KeyObject`s.
+
+```js
+// runner.mjs
+executeCheck(check, { cwd, tmpDir, logsDir /* string|undefined */, env /* object */, runtime }) → Promise<CheckResult>
+// fingerprint.mjs — runtime = { node, platform, arch, git }
+fingerprintCheck(check, { cwd, candidate, runtime }) → { definitionSha256, inputsSha256 }
+// reports/*.mjs
+parse(text /* string */) → { counts: {tests, pass, fail, skipped, todo, cancelled}, inventory: [{ name, status /* pass|fail|skipped|todo|cancelled */ }] } | null
+// attest.mjs
+canonicalJSON(value) → string                                   // sorted keys, no whitespace
+signAttestation(payload, { key /* private */, keyId }) → Envelope
+verifyAttestations(envelopes /* parsed JSON array */, { policy, task, binding, plan }) → { accepted: [{ type, keyId, roles, payload }], reasons: Reason[] }
+signReport(report, { key /* private */, keyId }) → report & { signature: { keyId, value } }   // signs canonicalJSON(report without signature)
+verifyReport(report, { policy }) → { ok: boolean, keyId?, reasons: Reason[] }
+// carry.mjs — reports = parsed --carry files
+carryForward(reports, check, fp /* {definitionSha256, inputsSha256} */, { policy }) → CheckResult /* source "carried" */ | null
+// gate.mjs — attestations = verifyAttestations(...).accepted
+decide({ plan, results /* CheckResult[] */, attestations, reasons /* Reason[] so far */ }) → { outcome, exitCode, reasons: Reason[], criteria: [{ id, checks, status }] }
+// inventory.mjs — runCheck executes a check in another directory and returns its CheckResult
+compareInventory(check, { cwd, base, candidate, task, tmpDir, logsDir, runCheck }, result) → Promise<Reason[]>
+// replay.mjs
+replay({ cwd, base, candidate, check, tests /* repo-relative paths */, name, links /* repo-relative dirs */, tmpDir, logsDir }) → Promise<{ result: "CONFIRMED"|"INCONCLUSIVE", baseline, candidate, reasons: Reason[] }>
+```
+
+`verify.mjs` calls them in this order: `fingerprintCheck` → `carryForward` → `executeCheck` (or
+`NOT_RUN`) → `compareInventory` when `inventory: "baseline"` → `verifyAttestations` → `decide` →
+`signReport` when `--runner-key` is given. A hook that throws becomes a Reason with code
+`NOT_IMPLEMENTED` (stub) or `INTERNAL_ERROR` and the run continues to `decide`, which turns it into
+BLOCKED or ERROR. S1's stubs throw `NotImplementedError` (exported from `src/exit.mjs`) where the
+spec says the later slice provides the behaviour.
+
 ## Behaviour
 
 | ID | Starting state | Expected outcome | Owner |
