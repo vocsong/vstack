@@ -48,7 +48,8 @@ async function prepare(options) {
   const collect = (code, action) => {
     try { return action(); }
     catch (error) {
-      reasons.push(...(error instanceof InputError ? error.reasons : [{ code, detail: error.message }]));
+      if (error instanceof GitGuardError) reasons.push(hookReason(error, 'prepare'));
+      else reasons.push(...(error instanceof InputError ? error.reasons : [{ code, detail: error.message }]));
       return undefined;
     }
   };
@@ -102,9 +103,9 @@ export function blankReport() {
 }
 
 /** Verify one candidate without letting unsigned or unavailable evidence authorize a pass. */
-export function verifyCandidate(options) { return withGitRun(() => verify(options)); }
+export function verifyCandidate(options) { return withGitRun(cleanup => verify(options, cleanup)); }
 
-async function verify(options) {
+async function verify(options, cleanupGitHome) {
   const report = blankReport();
   let reasons = [], p = emptyPlan(), accepted = [], signing, tmpDir;
   const hookFailed = (error, name, check) => reasons.push(hookReason(error, name, check));
@@ -147,11 +148,17 @@ async function verify(options) {
       let runnable = Boolean(prepared.plan) && !reasons.length && !p.violations.length && !p.errors.length;
       let gitState;
       if (runnable) {
-        const tmpRoot = workspaceRoot(tmpdir());
-        // Do not create runtime artifacts inside the candidate, even with an overridden TEMP.
-        requireOutside(cwd, tmpRoot);
-        tmpDir = mkdtempSync(join(tmpRoot, 'vstack-'));
-        try { gitState = captureGitState(cwd, candidate, tmpDir); }
+        try {
+          try {
+            const tmpRoot = workspaceRoot(tmpdir());
+            // Do not create runtime artifacts inside the candidate, even with an overridden TEMP.
+            requireOutside(cwd, tmpRoot);
+            tmpDir = mkdtempSync(join(tmpRoot, 'vstack-'));
+          } catch (error) {
+            throw new GitGuardError(`cannot create verifier temporary directory: ${error.message}`, { cause: error });
+          }
+          gitState = captureGitState(cwd, candidate, tmpDir);
+        }
         catch (error) {
           if (error instanceof GitGuardError) hookFailed(error, 'captureGitState');
           else reasons.push({ code: 'INVALID_CANDIDATE', detail: `cannot establish candidate Git state: ${error.message}` });
@@ -221,6 +228,8 @@ async function verify(options) {
       try { rmSync(tmpDir, { recursive: true, force: true }); }
       catch (error) { hookFailed(error, 'cleanup'); }
     }
+    try { cleanupGitHome(); }
+    catch (error) { hookFailed(error, 'cleanup'); }
   }
   report.finishedAt = new Date().toISOString();
   const applyDecision = () => {

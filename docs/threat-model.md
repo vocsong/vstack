@@ -6,8 +6,11 @@ between checks. It compares the checkout against a fresh index, so index flags s
 that comparison trust the live index's cached file data.
 
 The verifier watches repository Git config and attribute files and runs its own Git with a clean
-Git environment and a separate, empty home. A check that changes the user's global filters or
-attributes cannot use them to change the verifier's comparisons. A Husky-style install that
+Git environment and a separate, empty home. Before any check runs, the verifier snapshots the
+operator's system and global line-ending settings, `safe.directory` entries, and filter drivers.
+It reuses those values for its own Git commands, preserving repo-local conversion overrides.
+Changes to the operator's config during checks are not picked up, and global attributes stay
+isolated. A Husky-style install that
 sets `core.hooksPath` during a check changes repository config and correctly blocks the run.
 
 The verifier records the candidate's complete Git tree listing before running checks. It builds

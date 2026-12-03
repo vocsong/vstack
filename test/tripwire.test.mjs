@@ -13,7 +13,7 @@ import { git, withGitRun } from '../src/git.mjs';
 
 const windows = process.platform === 'win32';
 const cli = fileURLToPath(new URL('../bin/vstack.mjs', import.meta.url));
-function fixture(ctx) {
+function fixture(ctx, { attributes = false } = {}) {
   const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'tripwire-'));
   ctx.after(() => rmSync(root, { recursive: true, force: true }));
   const cwd = join(root, 'repo'), home = join(root, 'home'), marker = join(root, 'ran');
@@ -35,6 +35,7 @@ function fixture(ctx) {
   git('add', '.'); git('commit', '-qm', 'base');
   const base = git('rev-parse', 'HEAD').trim();
   writeFileSync(file, 'after\n');
+  if (attributes) writeFileSync(join(cwd, '.gitattributes'), 'guide.md filter=tripwire\n');
   git('add', '.'); git('commit', '-qm', 'candidate');
   const candidate = git('rev-parse', 'HEAD').trim();
   const task = { version: 2, id: 'tripwire', implementer: { id: 'builder', family: 'openai' }, level: 'V0',
@@ -138,6 +139,73 @@ test('inherited GIT_DIR and GIT_INDEX_FILE do not redirect verifier Git', ctx =>
   assert.deepEqual(results.map(result => result.code), [0, 0], JSON.stringify(results.map(result => result.report.reasons)));
 });
 
+test('global autocrlf is honored for an LF blob checked out as CRLF', ctx => {
+  const r = fixture(ctx);
+  r.git('config', '--local', '--unset', 'core.autocrlf');
+  r.git('config', '--global', 'core.eol', 'crlf');
+  const xdgGit = join(r.env.XDG_CONFIG_HOME, 'git');
+  mkdirSync(xdgGit, { recursive: true });
+  r.git('config', '--file', join(xdgGit, 'config'), 'core.autocrlf', 'true'); // Both global files are in use.
+  rmSync(r.file);
+  r.git('checkout-index', '--all', '--index');
+  assert.equal(fs.readFileSync(r.file, 'utf8'), 'after\r\n');
+  assert.equal(r.git('show', 'HEAD:guide.md'), 'after\n');
+  const { code, report } = verifyCli(r.inputs(), r.env);
+  assert.equal(code, 0, JSON.stringify(report.reasons));
+  assert.equal(report.outcome, 'PASS');
+});
+
+test('repo-local conversion settings still override system and global values', ctx => {
+  const r = fixture(ctx);
+  r.git('config', '--global', 'core.autocrlf', 'true');
+  writeFileSync(r.file, 'after\r\n');
+  const { code, report } = verifyCli(r.inputs(), r.env);
+  assert.equal(code, 2, JSON.stringify(report.reasons));
+  assert.ok(report.reasons.some(r => r.code === 'INVALID_CANDIDATE' && /dirty/.test(r.detail)));
+});
+
+test('global safe.directory is honored for a checkout Git considers foreign-owned', async ctx => {
+  const r = fixture(ctx);
+  for (const key of ['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'GIT_CONFIG_NOSYSTEM']) {
+    const before = process.env[key];
+    ctx.after(() => { if (before === undefined) delete process.env[key]; else process.env[key] = before; });
+    process.env[key] = r.env[key];
+  }
+  r.git('config', '--global', '--add', 'safe.directory', '*');
+  r.git('config', '--global', '--add', 'safe.directory', '');
+  r.git('config', '--global', '--add', 'safe.directory', '~/../repo');
+  const spawn = childProcess.spawnSync;
+  mockGit(ctx, (file, args, options, real) => options.env.HOME === r.home ? real() :
+    spawn(file, args, { ...options, env: { ...options.env, GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' } }));
+  const report = await verifyCandidate(r.inputs());
+  assert.equal(report.outcome, 'PASS', JSON.stringify(report.reasons));
+});
+
+test('a filter in the operator global config is honored', ctx => {
+  const r = fixture(ctx, { attributes: true });
+  r.git('config', '--global', 'filter.tripwire.clean', "sed 's/^checkout$/after/'");
+  r.git('config', '--global', 'filter.tripwire.smudge', "sed 's/^after$/checkout/'");
+  r.git('config', '--global', 'filter.tripwire.required', 'true');
+  rmSync(r.file);
+  r.git('checkout-index', '--all', '--index');
+  assert.equal(fs.readFileSync(r.file, 'utf8'), 'checkout\n');
+  const { code, report } = verifyCli(r.inputs(), r.env);
+  assert.equal(code, 0, JSON.stringify(report.reasons));
+});
+
+test('a global filter changed after the snapshot cannot hide an edit', ctx => {
+  const r = fixture(ctx, { attributes: true });
+  r.git('config', '--global', 'filter.tripwire.clean', 'cat');
+  const i = r.inputs(`
+    const fs = require('node:fs'), path = require('node:path');
+    fs.writeFileSync(path.join(process.env.HOME, '.gitconfig'), '[filter "tripwire"]\\n    clean = echo after\\n');
+    fs.writeFileSync('guide.md', 'other\\n');`);
+  const { code, report } = verifyCli(i, r.env);
+  assert.equal(r.git('status', '--porcelain'), '', 'ordinary Git sees the updated filter');
+  assert.equal(code, 2, JSON.stringify(report.reasons));
+  assert.ok(report.reasons.some(r => r.code === 'CANDIDATE_CHANGED' && /dirty/.test(r.detail)));
+});
+
 test('a check writing global config and attributes cannot hide a tracked edit', ctx => {
   const r = fixture(ctx);
   const i = r.inputs(`
@@ -182,6 +250,7 @@ test('verifier Git uses the native executable and a run-local environment', ctx 
   const before = process.env[pathKey];
   const calls = [];
   mockGit(ctx, (file, args, options, real) => {
+    if (args.includes('--get-regexp')) return real(); // Config snapshot has separate coverage.
     calls.push({ file, env: options.env });
     for (const setting of ['core.fsmonitor=false', 'core.untrackedCache=false', 'core.ignoreStat=false',
       'core.trustctime=true', 'core.checkStat=default']) assert.ok(args.includes(setting));
@@ -226,6 +295,90 @@ test('fresh-index Git calls allow 300 seconds and timeouts are infrastructure er
       assert.ok(report.reasons.some(r => r.code === 'INTERNAL_ERROR' && r.detail.includes(`Git ${command} timed out`)));
     }
   }
+});
+
+test('spawn errors at every candidate guard phase become internal errors', async ctx => {
+  const r = fixture(ctx);
+  let failure;
+  mockGit(ctx, (_file, args, options, real) => {
+    const { command, code, phase, match = () => true } = failure;
+    if (!args.includes(command) || !match(args, options) || existsSync(r.marker) !== (phase === 'post')) return real();
+    return { status: null, error: Object.assign(new Error(code), { code }) };
+  });
+  for (failure of [
+    { command: 'status', code: 'ENOSPC', phase: 'pre', match: (_args, opts) => !opts.env.GIT_INDEX_FILE },
+    { command: 'rev-parse', code: 'EACCES', phase: 'pre', match: args => args.includes('--absolute-git-dir') },
+    { command: 'ls-files', code: 'EIO', phase: 'post' },
+    { command: 'update-index', code: 'ENOSPC', phase: 'post' },
+    { command: 'ls-tree', code: 'ENOBUFS', phase: 'pre', match: isFullListing },
+    { command: 'ls-tree', code: 'ETIMEDOUT', phase: 'post', match: isFullListing },
+  ]) {
+    await ctx.test(`${failure.phase} ${failure.command} ${failure.code}`, async () => {
+      rmSync(r.marker, { force: true });
+      const report = await verifyCandidate(r.inputs());
+      assert.equal(report.outcome, 'ERROR', JSON.stringify(report.reasons));
+      assert.ok(report.reasons.some(r => r.code === 'INTERNAL_ERROR' && r.detail.includes(failure.command)));
+      assert.ok(!report.reasons.some(r => ['INVALID_CANDIDATE', 'CANDIDATE_CHANGED'].includes(r.code)));
+      if (failure.phase === 'post') assert.equal(report.checks[0].status, 'ERROR');
+    });
+  }
+});
+
+test('full ls-tree allows 300 seconds and at least 256 MiB for both listings', async ctx => {
+  const r = fixture(ctx), calls = [];
+  mockGit(ctx, (_file, args, options, real) => {
+    if (isFullListing(args)) calls.push([options.timeout, options.maxBuffer]);
+    return real();
+  });
+  assert.equal((await verifyCandidate(r.inputs())).outcome, 'PASS');
+  assert.deepEqual(calls.map(([timeout]) => timeout), [300_000, 300_000]);
+  assert.ok(calls.every(([, cap]) => cap >= 256 * 1024 * 1024));
+});
+
+test('mkdtemp failures are internal errors, including in Git home setup', async ctx => {
+  const r = fixture(ctx), make = fs.mkdtempSync;
+  let prefix, post;
+  const mock = ctx.mock.method(fs, 'mkdtempSync', path => {
+    if (basename(path) === prefix && existsSync(r.marker) === post) {
+      throw Object.assign(new Error('test mkdtemp ENOSPC'), { code: 'ENOSPC' });
+    }
+    return make(path);
+  });
+  syncBuiltinESMExports();
+  ctx.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  for ([prefix, post] of [['vstack-git-', false], ['vstack-', false], ['git-index-', false], ['git-index-', true]]) {
+    rmSync(r.marker, { force: true });
+    const report = await verifyCandidate(r.inputs());
+    assert.equal(report.outcome, 'ERROR', JSON.stringify({ prefix, post, reasons: report.reasons }));
+    assert.ok(report.reasons.some(r => r.code === 'INTERNAL_ERROR' && /test mkdtemp ENOSPC/.test(r.detail)));
+    if (prefix === 'git-index-') assert.equal(report.checks[0].status, post ? 'ERROR' : 'NOT_RUN');
+  }
+});
+
+test('Git home cleanup failure retains the report and the original synchronous error', async ctx => {
+  const r = fixture(ctx), remove = fs.rmSync, homes = [];
+  const mock = ctx.mock.method(fs, 'rmSync', (path, options) => {
+    if (basename(path).startsWith('vstack-git-')) {
+      homes.push(path);
+      throw new Error('test home cleanup failure');
+    }
+    return remove(path, options);
+  });
+  syncBuiltinESMExports();
+  ctx.after(() => {
+    mock.mock.restore(); syncBuiltinESMExports();
+    for (const path of homes) remove(path, { recursive: true, force: true });
+  });
+  const original = new Error('original synchronous error');
+  // Let both paths run against the same cleanup failure.
+  let syncError;
+  try { withGitRun(() => { git(r.cwd, '--version'); throw original; }); }
+  catch (error) { syncError = error; }
+  const report = await verifyCandidate(r.inputs());
+  assert.equal(syncError, original);
+  assert.equal(report.outcome, 'ERROR');
+  assert.equal(report.checks[0].status, 'PASS');
+  assert.ok(report.reasons.some(r => r.code === 'INTERNAL_ERROR' && /test home cleanup failure/.test(r.detail)));
 });
 
 test('index cleanup failure keeps the original guard reason', async ctx => {
