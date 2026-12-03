@@ -1,23 +1,36 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, spawnSync } from 'node:child_process';
 import { pipeline } from 'node:stream/promises';
 import { createHash } from 'node:crypto';
-import { readFileSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { isAbsolute, join, parse } from 'node:path';
 import { resolveExecutable } from './exec.mjs';
 
 const env = { ...process.env, GIT_NO_REPLACE_OBJECTS: '1' };
 const sha = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+const statusArgs = ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none'];
 const maxBuffer = 16 * 1024 * 1024;
 const timeout = 20000;
-const config = ['-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false'];
+const config = ['-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false',
+  '-c', 'core.ignoreStat=false', '-c', 'core.trustctime=true', '-c', 'core.checkStat=default'];
+
+const gitRun = new AsyncLocalStorage();
+
+/** Reuse the first resolved Git executable across all helpers in a plan or verify run. */
+export function withGitRun(action) { return gitRun.run({}, action); }
+
+function gitExecutable(cwd) {
+  const run = gitRun.getStore();
+  return run ? (run.executable ??= resolveExecutable('git', cwd, env)) : resolveExecutable('git', cwd, env);
+}
 
 export function assertCommit(value) {
   if (typeof value !== 'string' || !sha.test(value)) throw new Error('full lowercase Git object IDs are required');
 }
 
-function gitResult(cwd, args, allowed = [0]) {
-  const p = spawnSync(resolveExecutable('git', cwd, env), [...config, ...args], { cwd, env, timeout, maxBuffer, windowsHide: true });
-  if (!allowed.includes(p.status)) throw new Error(`Git ${args[0]} failed: ${p.error?.message ?? p.stderr.toString().trim()}`);
+function gitResult(cwd, args, commandEnv = env) {
+  const p = spawnSync(gitExecutable(cwd), [...config, ...args], { cwd, env: commandEnv, timeout, maxBuffer, windowsHide: true });
+  if (p.status !== 0) throw new Error(`Git ${args[0]} failed: ${p.error?.message ?? p.stderr.toString().trim()}`);
   return p.stdout;
 }
 
@@ -40,7 +53,7 @@ export function snapshot(cwd, base, candidate) {
   if (text(cwd, 'rev-parse', 'HEAD').trim() !== candidate) throw new Error('candidate does not match HEAD');
   // --show-prefix is an exact root check, even when a prefix consists of whitespace.
   if (!/^\r?\n$/.test(text(cwd, 'rev-parse', '--show-prefix'))) throw new Error('workspace must be the Git repository root');
-  if (git(cwd, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none').length) {
+  if (gitResult(cwd, statusArgs).length) {
     throw new Error('candidate worktree is dirty');
   }
   const from = mergeBase(cwd, base, candidate);
@@ -58,10 +71,21 @@ function hashFile(file) {
   catch (error) { if (error.code === 'ENOENT') return 'absent'; throw error; }
 }
 
+function absoluteGitDir(cwd, ...args) {
+  const message = `Git 2.31 or newer is required: git rev-parse ${args.join(' ')} must return exactly one absolute path`;
+  let dir;
+  try { dir = text(cwd, 'rev-parse', ...args).replace(/\r?\n$/, ''); }
+  catch (error) { throw new Error(message, { cause: error }); }
+  if (!isAbsolute(dir) || /[\r\n\0]/.test(dir) || (process.platform === 'win32' && parse(dir).root.length === 1)) {
+    throw new Error(message);
+  }
+  return dir;
+}
+
 /** Capture Git metadata that can make a dirty checkout appear clean. */
 export function captureGitState(cwd) {
-  const gitDir = text(cwd, 'rev-parse', '--absolute-git-dir').replace(/\r?\n$/, '');
-  const commonDir = text(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir').replace(/\r?\n$/, '');
+  const gitDir = absoluteGitDir(cwd, '--absolute-git-dir');
+  const commonDir = absoluteGitDir(cwd, '--path-format=absolute', '--git-common-dir');
   const files = new Map();
   // Linked worktrees can share config/info with the main repository.
   for (const dir of new Set([gitDir, commonDir])) {
@@ -75,21 +99,31 @@ export function captureGitState(cwd) {
   return { files, tags: hash(tags) };
 }
 
-export function recheckGitState(cwd, before) {
-  // A dirty index can exit 1 here; the status snapshot reports the dirty paths below.
-  gitResult(cwd, ['update-index', '-q', '--really-refresh'], [0, 1]);
+export function recheckGitState(cwd, before, candidate, tmpDir) {
   const after = captureGitState(cwd);
   if (before.tags !== after.tags) throw new Error('index tags differ');
   for (const [file, state] of before.files) {
     if (after.files.get(file)?.sha256 !== state.sha256) throw new Error(`Git ${state.name} changed`);
   }
   if (before.files.size !== after.files.size) throw new Error('Git directories differ');
+
+  // A fresh index has no cached stat data from the live index to trust.
+  const dir = mkdtempSync(join(tmpDir, 'git-index-'));
+  try {
+    const indexEnv = { ...env, GIT_INDEX_FILE: join(dir, 'index') };
+    gitResult(cwd, ['read-tree', candidate], indexEnv);
+    if (gitResult(cwd, statusArgs, indexEnv).length) {
+      throw new Error('candidate worktree is dirty');
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** Stream Git's diff bytes directly to stable patch-id, checking both exit statuses. */
 export async function patchId(cwd, base, candidate) {
   const from = mergeBase(cwd, base, candidate);
-  const executable = resolveExecutable('git', cwd, env);
+  const executable = gitExecutable(cwd);
   const start = (args, stdin) => {
     const child = spawn(executable, [...config, ...args], { cwd, env, windowsHide: true, stdio: [stdin, 'pipe', 'ignore'] });
     const timer = setTimeout(() => child.kill('SIGKILL'), timeout);
@@ -141,4 +175,4 @@ export function listTree(cwd, commit) {
   return entries(git(cwd, 'ls-tree', '-rz', commit)).filter(e => e.type === 'blob').map(({ path, blob }) => ({ path, blob }));
 }
 
-export function workspaceRoot(cwd) { return realpathSync(cwd); }
+export function workspaceRoot(cwd) { return realpathSync.native(cwd); }

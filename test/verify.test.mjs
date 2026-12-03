@@ -1,15 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { chmodSync, copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { basename, delimiter, join } from 'node:path';
+import childProcess, { execFileSync, spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { verifyCandidate } from '../src/verify.mjs';
+import { preparePlan, verifyCandidate } from '../src/verify.mjs';
 import { sha256 } from '../src/policy.mjs';
 import { parse } from '../src/reports/tap.mjs';
-import { readBlob, listTree } from '../src/git.mjs';
+import { captureGitState, readBlob, listTree } from '../src/git.mjs';
+import { resolveExecutable } from '../src/exec.mjs';
 import { executeCheck } from '../src/runner.mjs';
 import { fingerprintCheck } from '../src/fingerprint.mjs';
 import { exitCodes, outcomeFor } from '../src/exit.mjs';
@@ -145,7 +147,57 @@ test('runner skips empty, relative and workspace PATH entries', async ctx => {
   assert.equal((await runWithPath(`${unsafe}${delimiter}${trusted}`)).status, 'PASS');
 });
 
-test('Git invocations disable fsmonitor and untracked cache and refresh the index after a check', ctx => {
+test('executable lookup preserves the joined PATH alias for a trusted tool', ctx => {
+  const r = repo(ctx), tools = join(r.root, 'tools'), alias = join(r.root, 'alias');
+  mkdirSync(tools);
+  const windows = process.platform === 'win32';
+  const name = windows ? 'probe.exe' : 'probe';
+  const tool = join(tools, windows ? name : 'actual-tool');
+  copyFileSync(process.execPath, tool);
+  if (windows) {
+    symlinkSync(tools, alias, 'junction');
+  } else {
+    chmodSync(tool, 0o755);
+    mkdirSync(alias);
+    symlinkSync(tool, join(alias, name));
+  }
+  assert.equal(resolveExecutable(name, r.cwd, { PATH: alias }), join(alias, name));
+});
+
+test('executable lookup rejects native aliases for workspace paths', ctx => {
+  const r = repo(ctx), alias = join(r.root, 'alias');
+  mkdirSync(alias);
+  const name = process.platform === 'win32' ? 'probe.exe' : 'probe';
+  const tool = join(alias, name), workspaceTool = join(r.cwd, name);
+  for (const file of [tool, workspaceTool]) {
+    copyFileSync(process.execPath, file);
+    if (process.platform !== 'win32') chmodSync(file, 0o755);
+  }
+  const native = realpathSync.native;
+  // Model a filesystem alias that the JS realpath implementation does not expand.
+  ctx.mock.method(realpathSync, 'native', (path, ...args) => native(path === tool ? workspaceTool : path, ...args));
+  assert.throws(() => resolveExecutable(name, r.cwd, { PATH: alias }), /not found outside the workspace/);
+});
+
+test('Git is resolved once per plan and verify run', async ctx => {
+  const r = repo(ctx), i = inputs(r);
+  const native = realpathSync.native;
+  let resolutions = 0;
+  ctx.mock.method(realpathSync, 'native', (path, ...args) => {
+    const actual = native(path, ...args);
+    if (/^git(?:\.exe)?$/i.test(basename(path))) resolutions++;
+    return actual;
+  });
+  const planned = await preparePlan(i);
+  assert.deepEqual(planned.reasons, []);
+  assert.ok(planned.binding.patchId);
+  assert.equal(resolutions, 1, 'plan Git lookups');
+  const report = await verifyCandidate(i);
+  assert.equal(report.outcome, 'PASS', JSON.stringify(report.reasons));
+  assert.equal(resolutions, 2, 'one more Git lookup for verify, including post-check calls');
+});
+
+test('Git invocations pin stat and cache behavior and use a fresh index after a check', ctx => {
   const r = repo(ctx), trace = join(r.root, 'git-trace.jsonl');
   const { code, report } = cliRun(inputs(r), 'verify', { env: { ...process.env, GIT_TRACE2_EVENT: trace } });
   assert.equal(code, 0, JSON.stringify(report.reasons));
@@ -155,8 +207,41 @@ test('Git invocations disable fsmonitor and untracked cache and refresh the inde
   for (const argv of calls) {
     assert.ok(argv.includes('core.fsmonitor=false'), JSON.stringify(argv));
     assert.ok(argv.includes('core.untrackedCache=false'), JSON.stringify(argv));
+    assert.ok(argv.includes('core.ignoreStat=false'), JSON.stringify(argv));
+    assert.ok(argv.includes('core.trustctime=true'), JSON.stringify(argv));
+    assert.ok(argv.includes('core.checkStat=default'), JSON.stringify(argv));
   }
-  assert.ok(calls.some(argv => argv.includes('update-index') && argv.includes('--really-refresh')));
+  assert.ok(calls.some(argv => argv.includes('read-tree') && argv.includes(r.candidate)));
+});
+
+test('Git directory discovery rejects unsupported or malformed absolute-path output', ctx => {
+  const r = repo(ctx);
+  const spawn = childProcess.spawnSync;
+  let response;
+  let flag;
+  const mock = ctx.mock.method(childProcess, 'spawnSync', (file, argv, options) => {
+    if (argv.includes('rev-parse') && argv.includes(flag)) return response;
+    return spawn(file, argv, options);
+  });
+  syncBuiltinESMExports();
+  try {
+    const absolute = join(r.cwd, '.git');
+    for (const [query, stdout] of [
+      ['--git-common-dir', '--path-format=absolute\n.git\n'],
+      ['--git-common-dir', '.git\n'],
+      ['--git-common-dir', `${absolute}\n${absolute}\n`],
+      ['--absolute-git-dir', ''],
+    ]) {
+      flag = query;
+      response = { status: 0, stdout: Buffer.from(stdout) };
+      assert.throws(() => captureGitState(r.cwd), /Git 2\.31 or newer/, JSON.stringify(stdout));
+    }
+    response = { status: 129, stderr: Buffer.from('unsupported option') };
+    assert.throws(() => captureGitState(r.cwd), /Git 2\.31 or newer/);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test('custom base policy path is read literally, including braces', ctx => {
@@ -271,6 +356,27 @@ test('candidate mutation blocks check evidence and prevents later executions', a
   assert.deepEqual(report.checks.map(c => c.status), ['BLOCKED', 'NOT_RUN']);
 });
 
+test('candidate guard detects a same-size rewrite with restored timestamps', async ctx => {
+  const r = repo(ctx), p = policy();
+  // Make the cached mtime exact and older than the index, rather than relying on timing.
+  const time = new Date('2020-01-01T00:00:00Z');
+  utimesSync(join(r.cwd, 'guide.md'), time, time);
+  r.git('update-index', '--really-refresh');
+  p.checks[0].argv = ['node', '-e', `
+    const fs = require('node:fs');
+    const file = 'guide.md';
+    const { atime, mtime, size } = fs.statSync(file);
+    const updated = Buffer.alloc(size, 88);
+    fs.writeFileSync(file, updated);
+    fs.utimesSync(file, atime, mtime);
+  `];
+  p.checks.push(check({ id: 'second' }));
+  const report = await run(r, p);
+  assert.equal(report.outcome, 'BLOCKED', JSON.stringify(report.reasons));
+  assert.ok(report.reasons.some(reason => reason.code === 'CANDIDATE_CHANGED' && reason.check === 'lint'));
+  assert.deepEqual(report.checks.map(c => c.status), ['BLOCKED', 'NOT_RUN']);
+});
+
 for (const flag of ['skip-worktree', 'assume-unchanged']) {
   test(`candidate guard detects ${flag} and stops later checks`, async ctx => {
     const r = repo(ctx), p = policy();
@@ -296,13 +402,14 @@ for (const file of ['config', 'info/exclude', 'info/attributes', 'info/sparse-ch
   });
 }
 
-test('candidate guard rejects pre-existing hidden index entries', async ctx => {
+test('candidate guard classifies pre-existing hidden index entries as invalid', async ctx => {
   const r = repo(ctx);
   r.git('update-index', '--skip-worktree', 'guide.md');
   const report = await run(r);
   assert.equal(report.outcome, 'BLOCKED');
   assert.equal(report.checks.length, 0);
-  assert.ok(report.reasons.some(reason => reason.code === 'CANDIDATE_CHANGED'));
+  const stateReasons = report.reasons.filter(reason => /skip-worktree/.test(reason.detail));
+  assert.deepEqual(stateReasons.map(reason => reason.code), ['INVALID_CANDIDATE']);
 });
 
 test('baseline inventory is BLOCKED until implemented', async ctx => {

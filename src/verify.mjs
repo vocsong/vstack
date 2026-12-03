@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPrivateKey } from 'node:crypto';
-import { captureGitState, git, patchId, readBlob, recheckGitState, snapshot, treeEntry, workspaceRoot } from './git.mjs';
+import { captureGitState, git, patchId, readBlob, recheckGitState, snapshot, treeEntry, withGitRun, workspaceRoot } from './git.mjs';
 import { InputError, loadPolicy, outsideDirectory, parseJSON, readOutside, repoPolicyPath, requireOutside, validatePolicy } from './policy.mjs';
 import { loadTask } from './task.mjs';
 import { pathViolations, plan as makePlan } from './plan.mjs';
@@ -40,7 +40,9 @@ function repoPolicyChange(cwd, base, candidate, path) {
 }
 
 /** Load pinned inputs independently, then bind and plan the exact committed candidate. */
-export async function preparePlan(options) {
+export function preparePlan(options) { return withGitRun(() => prepare(options)); }
+
+async function prepare(options) {
   const { base, candidate } = options;
   const reasons = [];
   const collect = (code, action) => {
@@ -100,12 +102,14 @@ export function blankReport() {
 }
 
 /** Verify one candidate without letting unsigned or unavailable evidence authorize a pass. */
-export async function verifyCandidate(options) {
+export function verifyCandidate(options) { return withGitRun(() => verify(options)); }
+
+async function verify(options) {
   const report = blankReport();
   let reasons = [], p = emptyPlan(), accepted = [], signing, tmpDir;
   const hookFailed = (error, name, check) => reasons.push(hookReason(error, name, check));
   try {
-    const prepared = await preparePlan(options);
+    const prepared = await prepare(options);
     const { cwd, binding, paths, policyInput, taskInput } = prepared;
     reasons.push(...prepared.reasons);
     p = prepared.plan ?? p;
@@ -145,7 +149,7 @@ export async function verifyCandidate(options) {
       if (runnable) {
         try { gitState = captureGitState(cwd); }
         catch (error) {
-          reasons.push({ code: 'CANDIDATE_CHANGED', detail: `cannot establish candidate Git state: ${error.message}` });
+          reasons.push({ code: 'INVALID_CANDIDATE', detail: `cannot establish candidate Git state: ${error.message}` });
           runnable = false;
         }
       }
@@ -175,7 +179,7 @@ export async function verifyCandidate(options) {
             try { result = await executeCheck(check, runnerOptions); }
             catch (error) { hookFailed(error, 'executeCheck', check.id); }
             try {
-              recheckGitState(cwd, gitState);
+              recheckGitState(cwd, gitState, candidate, tmpDir);
               if (canonicalJSON(snapshot(cwd, base, candidate)) !== canonicalJSON(paths)) throw new Error('paths differ');
             } catch (error) {
               reasons.push({ code: 'CANDIDATE_CHANGED', detail: `candidate changed during checks: ${error.message}`, check: check.id });
