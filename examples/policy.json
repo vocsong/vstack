@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "protected": [
+    ".github/",
+    "AGENTS.md"
+  ],
+  "risk": [
+    {
+      "prefix": "src/",
+      "level": "V1"
+    },
+    {
+      "prefix": "src/auth/",
+      "level": "V3"
+    }
+  ],
+  "reviewers": [],
+  "checks": [
+    {
+      "id": "docs-check",
+      "kind": "lint",
+      "level": "V0",
+      "argv": [
+        "node",
+        "-e",
+        "if (!require('node:fs').readFileSync('guide.md','utf8').includes('Quickstart')) process.exitCode = 1"
+      ],
+      "report": "exit",
+      "timeoutMs": 5000
+    }
+  ]
+}

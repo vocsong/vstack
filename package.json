@@ -1,0 +1,20 @@
+{
+  "name": "aevf",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "files": ["bin", "src", "examples", "docs", "skills"],
+  "description": "Evidence gates for agentic engineering",
+  "bin": {
+    "aevf": "bin/aevf.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test",
+    "demo": "node examples/demo.mjs",
+    "check": "node --check bin/aevf.mjs && node --check src/core.mjs"
+  }
+}

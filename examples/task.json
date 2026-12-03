@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "demo-quickstart",
+  "implementer": "example-builder",
+  "level": "V0",
+  "scope": [
+    "guide.md"
+  ],
+  "criteria": [
+    {
+      "id": "quickstart",
+      "description": "The guide includes a Quickstart section.",
+      "checks": [
+        "docs-check"
+      ]
+    }
+  ]
+}
