@@ -264,7 +264,7 @@ spec says the later slice provides the behaviour.
 
 Ready first: S1. Then in parallel: S2, S3. Then S4 (after S2). Last: S5.
 
-- [ ] S1 Foundation
+- [x] S1 Foundation (vocsong/vstack PR 1)
 - [ ] S2 Runner and report ingestion
 - [ ] S3 Attestations and gate
 - [ ] S4 Replay and inventory
