@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPrivateKey } from 'node:crypto';
-import { captureGitState, git, patchId, readBlob, recheckGitState, snapshot, treeEntry, withGitRun, workspaceRoot } from './git.mjs';
+import { captureGitState, git, GitGuardError, patchId, readBlob, recheckGitState, snapshot, treeEntry, withGitRun, workspaceRoot } from './git.mjs';
 import { InputError, loadPolicy, outsideDirectory, parseJSON, readOutside, repoPolicyPath, requireOutside, validatePolicy } from './policy.mjs';
 import { loadTask } from './task.mjs';
 import { pathViolations, plan as makePlan } from './plan.mjs';
@@ -147,17 +147,20 @@ async function verify(options) {
       let runnable = Boolean(prepared.plan) && !reasons.length && !p.violations.length && !p.errors.length;
       let gitState;
       if (runnable) {
-        try { gitState = captureGitState(cwd); }
-        catch (error) {
-          reasons.push({ code: 'INVALID_CANDIDATE', detail: `cannot establish candidate Git state: ${error.message}` });
-          runnable = false;
-        }
-      }
-      if (runnable) {
         const tmpRoot = workspaceRoot(tmpdir());
         // Do not create runtime artifacts inside the candidate, even with an overridden TEMP.
         requireOutside(cwd, tmpRoot);
         tmpDir = mkdtempSync(join(tmpRoot, 'vstack-'));
+        try { gitState = captureGitState(cwd, candidate, tmpDir); }
+        catch (error) {
+          if (error instanceof GitGuardError) hookFailed(error, 'captureGitState');
+          else reasons.push({ code: 'INVALID_CANDIDATE', detail: `cannot establish candidate Git state: ${error.message}` });
+          report.checks = p.checks.map(({ id, kinds, source }) => ({ id, kinds, source,
+            status: 'NOT_RUN', definitionSha256: null, inputsSha256: null }));
+          runnable = false;
+        }
+      }
+      if (runnable) {
         const env = commandEnv();
         const runnerOptions = { cwd, tmpDir, logsDir, env, runtime };
         for (const check of p.checks) {
@@ -182,8 +185,13 @@ async function verify(options) {
               recheckGitState(cwd, gitState, candidate, tmpDir);
               if (canonicalJSON(snapshot(cwd, base, candidate)) !== canonicalJSON(paths)) throw new Error('paths differ');
             } catch (error) {
-              reasons.push({ code: 'CANDIDATE_CHANGED', detail: `candidate changed during checks: ${error.message}`, check: check.id });
-              result = { ...identity, status: 'BLOCKED', reason: 'CANDIDATE_CHANGED' };
+              if (error instanceof GitGuardError) {
+                hookFailed(error, 'recheckGitState', check.id);
+                result = { ...identity, status: 'ERROR', reason: 'INTERNAL_ERROR' };
+              } else {
+                reasons.push({ code: 'CANDIDATE_CHANGED', detail: `candidate changed during checks: ${error.message}`, check: check.id });
+                result = { ...identity, status: 'BLOCKED', reason: 'CANDIDATE_CHANGED' };
+              }
               runnable = false;
             }
           }
