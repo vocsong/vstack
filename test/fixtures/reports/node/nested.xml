@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testsuite name="outer" time="0.001285" disabled="0" errors="0" tests="2" failures="0" skipped="0" hostname="fixture-host">
+		<testcase name="direct" time="0.000359" classname="test"/>
+		<testsuite name="inner" time="0.000266" disabled="0" errors="0" tests="2" failures="0" skipped="0" hostname="fixture-host">
+			<testcase name="first" time="0.000086" classname="test"/>
+			<testcase name="second" time="0.000048" classname="test"/>
+		</testsuite>
+	</testsuite>
+	<!-- tests 3 -->
+	<!-- suites 2 -->
+	<!-- pass 3 -->
+	<!-- fail 0 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 0 -->
+	<!-- todo 0 -->
+	<!-- duration_ms 58.775 -->
+</testsuites>

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <testsuites>
-	<testcase name="fails" time="0.000913" classname="test" failure="Expected values to be strictly equal:1 !== 2">
+	<testcase name="fails" time="0.000936" classname="test" failure="Expected values to be strictly equal:1 !== 2">
 		<failure type="testCodeFailure" message="Expected values to be strictly equal:1 !== 2">
 [Error [ERR_TEST_FAILURE]: Expected values to be strictly equal:
 
@@ -34,5 +34,5 @@
 	<!-- cancelled 0 -->
 	<!-- skipped 0 -->
 	<!-- todo 0 -->
-	<!-- duration_ms 50.8447 -->
+	<!-- duration_ms 51.0748 -->
 </testsuites>

@@ -27,6 +27,8 @@ test('only committed files matching inputs change inputsSha256', t => {
   writeFileSync(join(cwd, 'notes.md'), 'updated');
   assert.deepEqual(commit('Change unrelated file'), before);
   writeFileSync(join(cwd, 'test.mjs'), '// updated');
+  assert.equal(fingerprintCheck(check, { cwd, candidate: git('rev-parse', 'HEAD'), runtime }).inputsSha256,
+    before.inputsSha256);
   const after = commit('Change matched file');
   assert.equal(after.definitionSha256, before.definitionSha256);
   assert.notEqual(after.inputsSha256, before.inputsSha256);

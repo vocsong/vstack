@@ -24,7 +24,7 @@ TAP version 13
 # Subtest: suite.test.cjs
 not ok 1 - suite.test.cjs
   ---
-  duration_ms: 41.3404
+  duration_ms: 39.3352
   type: 'test'
   location: 'scratch-path\\import\\suite.test.cjs:1:1'
   failureType: 'testCodeFailure'
@@ -41,4 +41,4 @@ not ok 1 - suite.test.cjs
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 45.9842
+# duration_ms 44.1077

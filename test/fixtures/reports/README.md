@@ -2,13 +2,21 @@
 
 Captured on Windows using Node **22.23.5**, Vitest **4.1.11**, and pytest **9.0.2**
 (Python **3.13.5**). No packages were installed. `$scratch` is a fresh directory outside both
-repositories, `$out` is this directory; pass Windows-style absolute paths for both. Run each set
-of commands from `$scratch/$case` (`pass`, `skipped`, `zero`, `fail`, or `import`).
+repositories (use a `tmp.` prefix in the Windows user temp directory for the sanitizer), `$out`
+is this directory; pass Windows-style absolute paths for both. Run each set of commands from
+`$scratch/$case` (`pass`, `skipped`, `zero`, `fail`, `import`, or the additional cases below).
 
 - Vitest: `suite.test.mjs` imports `test` from `vitest` (and `expect` for assertions), and registers
   `test('works', () => expect(1).toBe(1))`, `test.skip('skipped', () => {})`, or
   `test('fails', () => expect(1).toBe(2))`. For `import` the file contains only `import './missing.mjs'`;
-  for `zero` there is no test file. Capture before creating any Node fixtures.
+  for `zero` there is no test file. For `groups`, import `test` and `describe` from `vitest` and
+  register the following. Capture before creating any Node fixtures.
+
+  ```js
+  test('works', () => {});
+  describe.skip('skip group', () => test('hidden', () => {}));
+  describe.todo('todo group', () => test('later', () => {}));
+  ```
 
   ```sh
   node G:/Vocs-Code/node_modules/vitest/vitest.mjs run --root "$scratch/$case" --reporter=junit --outputFile="$out/vitest/$case.xml"
@@ -25,12 +33,33 @@ of commands from `$scratch/$case` (`pass`, `skipped`, `zero`, `fail`, or `import
   node --test --test-reporter=tap suite.test.cjs > "$out/node/$case.tap"
   ```
 
-  For `zero`, run these commands **without** `suite.test.cjs` in a fresh empty directory (running an
-  explicit empty file counts that file as a passing test). For `nested`, generate from the following
-  `suite.cjs` with `node --test --test-reporter=tap suite.cjs > "$out/node/nested.tap"`:
+  For `zero`, run these commands **without** `suite.test.cjs` in a fresh empty directory. For
+  `empty-file`, use `if (process.platform) return; require('node:test')('a', () => {});` as the file.
+  Node emits a passing top-level result named after the file for this case: TAP uses `type: 'test'`
+  and JUnit uses a leaf `<testcase classname="test">` under `<testsuites>` with Node summary
+  comments. Neither reporter supplies a separate file marker. For `node --test`, the runner gives
+  the parsers a file-name check (an existing file relative to the run directory, including absolute
+  paths within it, or an explicitly supplied external path). The parsers omit matching top-level
+  passing leaves; failing file entries (e.g. import errors) remain. A top-level passing leaf test
+  deliberately named exactly like a matching file is indistinguishable and is not credited.
+
+  For `nested`, generate TAP from the following `suite.cjs` with
+  `node --test --test-reporter=tap suite.cjs > "$out/node/nested.tap"` (exit 1):
 
   ```js
   const {test,describe,it}=require('node:test'); describe('group',()=>{it('works',()=>{});it.todo('later');}); test('parent',async t=>{await t.test('child',()=>{});}); test('parent fail',async t=>{await t.test('bad',()=>{throw Error('bad')});});
+  ```
+
+  For `nested.xml` (exit 0), use the following `suite.cjs` and run
+  `node --test --test-reporter=junit suite.cjs > "$out/node/nested.xml"`. For `nested-fail.xml`
+  (exit 1), add `throw Error('bad')` to `first` and change the output filename.
+
+  ```js
+  const { describe, it } = require('node:test');
+  describe('outer', () => {
+    it('direct', () => {});
+    describe('inner', () => { it('first', () => {}); it('second', () => {}); });
+  });
   ```
 
 - pytest: `test_suite.py` defines `test_works` (`assert True`), `test_skipped` (empty body with
@@ -42,7 +71,10 @@ of commands from `$scratch/$case` (`pass`, `skipped`, `zero`, `fail`, or `import
   ```
 
 From the worktree, run `python test/fixtures/reports/sanitize.py` to replace absolute paths and
-hostnames with placeholders, normalize line endings, and remove indentation on blank lines.
+hostnames with placeholders, normalize line endings, and remove indentation on blank lines. The
+sanitizer edits decoded JSON strings so escaped newlines in stack traces are preserved. Run its
+regression test with `python test/fixtures/reports/sanitize_test.py`. The Vitest `groups` and Node
+`empty-file` captures exit 0, but neither is passing evidence.
 
 | Tool | pass | skipped | zero | fail | import |
 | --- | ---: | ---: | --- | ---: | ---: |

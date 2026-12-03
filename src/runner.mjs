@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve as absolutePath } from 'node:path';
+import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve as absolutePath, sep } from 'node:path';
 import { canonicalJSON } from './attest.mjs';
 import { resolveExecutable } from './exec.mjs';
 import { parse as parseTap } from './reports/tap.mjs';
@@ -53,7 +53,7 @@ export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime }) {
     const stdoutHash = createHash('sha256'), output = [], stdout = [];
     const parse = parsers.get(check.report);
     let size = 0, problem, detail, settled, timer, killDeadline;
-    let child, reportDir, reportPath, reportSha256, executable;
+    let child, reportDir, reportPath, reportSha256, executable, isTestFile;
     try {
       let argv = check.argv;
       if (argv.some(arg => arg.includes('{report}'))) {
@@ -64,6 +64,18 @@ export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime }) {
       const [command, ...args] = argv;
       const resolved = command === 'node' ? process.execPath : resolveExecutable(command, cwd, env);
       executable = { argv0: check.argv[0], resolved };
+      if (resolved === process.execPath && args.includes('--test')) {
+        isTestFile = name => {
+          if (!name || name.includes('\0')) return false;
+          const file = absolutePath(cwd, name);
+          const fromRoot = relative(cwd, file);
+          if (isAbsolute(fromRoot) || fromRoot.split(sep, 1)[0] === '..') {
+            // Never stat an arbitrary external path supplied by a report.
+            return args.some(arg => !arg.startsWith('-') && relative(file, absolutePath(cwd, arg)) === '');
+          }
+          return statSync(file, { throwIfNoEntry: false })?.isFile() ?? false;
+        };
+      }
       if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(resolved)) {
         problem = 'SHELL_SHIM_UNSUPPORTED';
         detail = `Cannot run shell shim ${resolved}; use node <entry.js> instead.`;
@@ -93,7 +105,8 @@ export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime }) {
           writeFileSync(path, combined, { flag: 'wx', mode: 0o600 });
           log = { path, sha256: sha256(combined) };
         } catch {
-          if (status !== 'ERROR') {
+          log = { error: 'LOG_WRITE_ERROR' };
+          if (status === 'PASS') {
             status = 'ERROR';
             problem = 'LOG_WRITE_ERROR';
           }
@@ -135,7 +148,7 @@ export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime }) {
       if (reportPath && report) reportSha256 = sha256(report);
       let parsed;
       if (parse && report?.length) {
-        try { parsed = parse(new TextDecoder('utf-8', { fatal: true }).decode(report)); }
+        try { parsed = parse(new TextDecoder('utf-8', { fatal: true }).decode(report), { cwd, isTestFile }); }
         catch { /* Invalid or incomplete report. */ }
       }
       if ((reportPath && !report?.length) || (code === 0 && parse &&

@@ -53,8 +53,8 @@ test('AC-06: real Vitest stdout reports fail closed even when the command exits 
   const ctx = setup(t);
   for (const [format, ext] of [['junit', 'xml'], ['json', 'json']]) {
     for (const [fixture, tests, pass, extra = {}] of [
-      ['pass', 1, true], ['skipped', 1, false], ['zero', 0, false, { minTests: 0 }],
-      ['pass', 1, false, { minTests: 2 }], ['fail', format === 'json' ? 2 : 1, false], ['import', 1, false],
+      ['pass', 1, true], ['skipped', 1, false], ['groups', 3, false], ['zero', 0, false, { minTests: 0 }],
+      ['pass', 1, false, { minTests: 2 }], ['fail', 1, false], ['import', 1, false],
     ]) {
       const output = readFileSync(new URL(`./fixtures/reports/vitest/${fixture}.${ext}`, import.meta.url), 'utf8');
       const result = await executeCheck(check(format, ['node', '-e', `process.stdout.write(${JSON.stringify(output)})`], extra), ctx);
@@ -68,6 +68,57 @@ test('AC-06: real Vitest stdout reports fail closed even when the command exits 
   assert.equal(empty.status, 'FAIL');
   assert.equal(empty.reason, 'MISSING_OR_INCOMPLETE_TEST_SUMMARY');
   assert.equal(empty.reportSha256, sha(''));
+});
+
+for (const format of ['tap', 'junit']) {
+  for (const arg of ['relative', 'absolute', 'discovery']) {
+    test(`Node ${format} reports zero collected tests for an empty file (${arg})`, async t => {
+      const ctx = setup(t);
+      const file = join(ctx.cwd, 'suite.test.cjs');
+      writeFileSync(file, `if (process.platform) return; require('node:test')('a', () => {});`);
+      const args = arg === 'discovery' ? [] : [arg === 'absolute' ? file : './suite.test.cjs'];
+      const result = await executeCheck(check(format, ['node', '--test', `--test-reporter=${format}`, ...args]), ctx);
+      assert.equal(result.exitCode, 0);
+      assert.equal(result.counts?.tests, 0);
+      assert.equal(result.counts?.pass, 0);
+      assert.equal(result.status, 'FAIL');
+    });
+  }
+  test(`Node ${format} counts the real test but not an empty file in a mixed run`, async t => {
+    const ctx = setup(t);
+    writeFileSync(join(ctx.cwd, 'empty.test.cjs'), '');
+    writeFileSync(join(ctx.cwd, 'real.test.cjs'), `require('node:test')('works', () => {});`);
+    const result = await executeCheck(check(format, ['node', '--test', `--test-reporter=${format}`]), ctx);
+    assert.equal(result.status, 'PASS');
+    assert.equal(result.counts?.tests, 1);
+    assert.equal(result.counts?.pass, 1);
+  });
+  for (const directive of ['skip', 'todo']) {
+    test(`Node ${format} rejects a describe.${directive} group alongside passing tests`, async t => {
+      const ctx = setup(t);
+      writeFileSync(join(ctx.cwd, 'suite.test.cjs'), `const { test, describe } = require('node:test');
+        test('works', () => {}); describe.${directive}('group', () => { ${directive === 'skip' ? "test('hidden', () => {});" : ''} });`);
+      const result = await executeCheck(check(format, ['node', '--test', `--test-reporter=${format}`, 'suite.test.cjs']), ctx);
+      assert.equal(result.exitCode, 0);
+      assert.equal(result.status, 'FAIL');
+      assert.equal(result.counts?.pass, 1);
+      assert.equal(result.counts?.skipped + result.counts?.todo, 1);
+    });
+  }
+}
+
+test('real nested Node JUnit passes or fails based on its testcases', async t => {
+  const ctx = setup(t);
+  for (const bad of [false, true]) {
+    writeFileSync(join(ctx.cwd, 'suite.cjs'), `const {describe,it} = require('node:test');
+      describe('outer', () => { it('direct', () => {}); describe('inner', () => {
+        it('first', () => { ${bad ? "throw Error('bad')" : ''} }); it('second', () => {});
+      }); });`);
+    const result = await executeCheck(check('junit', ['node', '--test', '--test-reporter=junit', 'suite.cjs']), ctx);
+    assert.equal(result.status, bad ? 'FAIL' : 'PASS');
+    assert.equal(result.counts?.tests, 3);
+    assert.equal(result.counts?.fail, Number(bad));
+  }
 });
 
 test('AC-07: one passing execution covers the planned V2 test kinds', async t => {
@@ -107,6 +158,35 @@ test('AC-08: node resolves to execPath; Windows shims from PATH and argv paths a
   assert.deepEqual(result.executable, { argv0: 'node', resolved: process.execPath });
 });
 
+test('JSON load-failure inventory is stable across checkout roots', async t => {
+  const left = setup(t), right = setup(t);
+  const run = ctx => {
+    const output = JSON.stringify({ numTotalTests: 0, numPassedTests: 0, numFailedTests: 0,
+      numPendingTests: 0, numTodoTests: 0,
+      testResults: [{ status: 'failed', name: join(ctx.cwd, 'test', 'broken.test.js') }] });
+    return executeCheck(check('json', ['node', '-e', `console.log(${JSON.stringify(output)})`]), ctx);
+  };
+  for (const result of await Promise.all([run(left), run(right)])) {
+    assert.equal(result.status, 'FAIL');
+    assert.equal(result.counts?.fail, 1);
+    assert.equal(result.inventorySha256, sha('[{"name":"test/broken.test.js > [suite failure]","status":"fail"}]'));
+  }
+});
+
+test('log write failures preserve report FAIL but turn a would-be PASS into ERROR', async t => {
+  const ctx = setup(t);
+  ctx.logsDir = join(ctx.cwd, 'not-a-directory');
+  writeFileSync(ctx.logsDir, 'file');
+  const failed = await executeCheck(check('junit', ['node', '-e', `console.log('<testsuite/>')`]), ctx);
+  assert.equal(failed.status, 'FAIL');
+  assert.equal(failed.reason, 'MISSING_OR_INCOMPLETE_TEST_SUMMARY');
+  assert.deepEqual(failed.log, { error: 'LOG_WRITE_ERROR' });
+  const passed = await executeCheck(check('exit', ['node', '-e', '']), ctx);
+  assert.equal(passed.status, 'ERROR');
+  assert.equal(passed.reason, 'LOG_WRITE_ERROR');
+  assert.deepEqual(passed.log, failed.log);
+});
+
 test('AC-09: failing stderr is in a byte-bounded UTF-8 tail and in the combined log', async t => {
   const ctx = setup(t);
   const stdout = 'begin\n';
@@ -119,7 +199,11 @@ test('AC-09: failing stderr is in a byte-bounded UTF-8 tail and in the combined 
   assert.equal(result.stdoutSha256, sha(stdout));
   assert.equal(result.diagnostics?.tail, '€'.repeat(1364) + 'end\n');
   assert.equal(result.log.sha256, sha(stdout + stderr));
-  assert.equal(readFileSync(result.log.path, 'utf8'), stdout + stderr);
+  const log = readFileSync(result.log.path, 'utf8');
+  for (const surface of [result.diagnostics.tail, result.detail ?? '', log, JSON.stringify(result)]) {
+    assert.ok(!surface.includes(ctx.env.TEST_LOG_SECRET), 'runner must not copy environment values into output');
+  }
+  assert.equal(log, stdout + stderr);
   assert.ok(!relative(ctx.logsDir, result.log.path).startsWith('..'));
   const again = await executeCheck(check('exit', ['node', '-e', '']), ctx);
   assert.notEqual(result.log.path, again.log.path);

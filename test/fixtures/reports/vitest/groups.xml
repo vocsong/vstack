@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="3" failures="0" errors="0" time="0.0016571">
+    <testsuite name="suite.test.mjs" timestamp="2026-12-03T18:09:52.657Z" hostname="fixture-host" tests="3" failures="0" errors="0" skipped="2" time="0.0016571">
+        <testcase classname="suite.test.mjs" name="works" time="0.0007144">
+        </testcase>
+        <testcase classname="suite.test.mjs" name="skip group &gt; hidden" time="0">
+            <skipped/>
+        </testcase>
+        <testcase classname="suite.test.mjs" name="todo group &gt; later" time="0">
+            <skipped/>
+        </testcase>
+    </testsuite>
+</testsuites>

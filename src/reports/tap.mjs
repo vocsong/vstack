@@ -5,7 +5,7 @@ const cancellations = new Set(['cancelledByParent', 'testAborted', 'parentAlread
 const unescapeName = name => name.replace(/\\([\\#])/g, '$1');
 
 /** Parse Node TAP's summary and cross-check it against test result lines. */
-export function parse(text) {
+export function parse(text, { isTestFile } = {}) {
   if (!/^TAP version 13\r?\n/.test(text)) return null;
   const counts = {};
   for (const key of fields) {
@@ -13,11 +13,13 @@ export function parse(text) {
     if (entries.length !== 1) return null;
     counts[key] = Number(entries[0][1]);
   }
-  const parents = [], inventory = [], lines = text.split(/\r?\n/);
+  const filePasses = new Set();
+  const parents = [], inventory = [], suppressedSuites = [], lines = text.split(/\r?\n/);
   for (let i = 1; i < lines.length; i++) {
     const header = /^( *)# Subtest: (.*)$/.exec(lines[i]);
     if (header) {
       if (parents.length ? header[1].length <= parents.at(-1).indent : header[1].length !== 0) return null;
+      if (parents.length) parents.at(-1).hasChildren = true;
       parents.push({ indent: header[1].length, name: header[2] });
       continue;
     }
@@ -34,7 +36,8 @@ export function parse(text) {
       parents.pop();
     } else if (current ? indent.length < current.indent : indent.length !== 0) return null;
 
-    let suite = false;
+    if (parents.length) parents.at(-1).hasChildren = true;
+    let suite = false, test = false;
     const yaml = `${indent}  `;
     if (lines[i + 1] === `${yaml}---`) {
       i += 2;
@@ -43,13 +46,23 @@ export function parse(text) {
         if (!lines[i].startsWith(yaml)) return null;
         const detail = lines[i].slice(yaml.length);
         if (detail === "type: 'suite'") suite = true;
+        if (detail === "type: 'test'") test = true;
         const failure = /^failureType: '([^']+)'$/.exec(detail);
         if (status === 'fail' && failure && cancellations.has(failure[1])) status = 'cancelled';
       }
       if (i === lines.length) return null;
     }
     // Node counts nested test() calls (and their parent), but not describe() containers.
-    if (!suite) inventory.push({ name: [...parents.map(p => p.name), name].map(unescapeName).join(' > '), status });
+    const item = { name: [...parents.map(p => p.name), name].map(unescapeName).join(' > '), status };
+    if (!suite) {
+      inventory.push(item);
+      if (test && status === 'pass' && !indent.length && current && !current.hasChildren && isTestFile?.(item.name)) {
+        filePasses.add(item);
+      }
+    } else if (status === 'skipped' || status === 'todo') {
+      inventory.push(item);
+      suppressedSuites.push(item);
+    }
     // A failed suite must not disappear into an otherwise green inventory (e.g. a hook failure).
     else if (status === 'fail' || status === 'cancelled') {
       // The summary may legitimately omit a failing suite if a child already failed.
@@ -58,6 +71,9 @@ export function parse(text) {
     }
   }
   const actual = countInventory(inventory);
-  if (parents.length || fields.some(key => counts[key] !== actual[key])) return null;
-  return { counts, inventory };
+  // Node's summary excludes describe() containers, even when they carry SKIP/TODO.
+  const omitted = countInventory(suppressedSuites);
+  if (parents.length || fields.some(key => counts[key] !== actual[key] - omitted[key])) return null;
+  const collected = inventory.filter(item => !filePasses.has(item));
+  return { counts: countInventory(collected), inventory: collected };
 }

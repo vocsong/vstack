@@ -4,6 +4,8 @@ export const maxReportBytes = 64 * 1024 * 1024;
 const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 const xmlSpace = /^[\t\r\n ]*$/;
 const isSuite = tag => tag === 'testsuite' || tag === 'testsuites';
+const tally = () => ({ tests: 0, synthetic: 0, errors: 0, failures: 0, skipped: 0 });
+const tallyKeys = Object.keys(tally());
 
 function decode(value) {
   return value.replace(/&(?:amp|lt|gt|quot|apos|#[0-9]+|#x[\da-fA-F]+);|&/g, ref => {
@@ -27,9 +29,10 @@ function declared(attrs, key) {
 }
 
 /** Read the JUnit subset without resolving external entities or building an XML DOM. */
-export function parse(text) {
+export function parse(text, { isTestFile } = {}) {
   if (Buffer.byteLength(text) > maxReportBytes) return null;
   const stack = [], inventory = [];
+  const nodeReport = isTestFile && /^\t<!-- suites \d+ -->\r?$/m.test(text);
   const tag = /<(\/?)([\w:.-]+)([^<>]*?)>/y;
   // Quoted attribute values may themselves contain `>`.
   const open = /<([\w:.-]+)((?:[\t\r\n ]+[\w:.-]+[\t\r\n ]*=[\t\r\n ]*(?:"[^"<]*"|'[^'<]*'))*)[\t\r\n ]*(\/?)>/y;
@@ -40,26 +43,39 @@ export function parse(text) {
     const entry = stack.pop(), parent = stack.at(-1);
     if (entry.tag === 'testcase') {
       const status = entry.errors || entry.failures ? 'fail' : entry.skipped ? 'skipped' : 'pass';
-      inventory.push({ name: entry.name, status });
+      if (!(nodeReport && stack.length === 1 && parent.tag === 'testsuites' && status === 'pass' &&
+            entry.attrs.classname === 'test' && !entry.hasChildren && isTestFile(entry.attrs.name))) {
+        inventory.push({ name: entry.name, status });
+      }
       entry.skipped = Number(status === 'skipped');
     } else if (isSuite(entry.tag)) {
-      const errors = declared(entry.attrs, 'errors') ?? entry.errors;
-      const extra = errors - entry.errors;
-      // Missing collection errors may or may not be included in the reported tests total.
-      const tests = declared(entry.attrs, 'tests') ?? entry.tests;
-      if (extra < 0 || tests < entry.tests || tests > entry.tests + entry.synthetic + extra ||
-          declared(entry.attrs, 'failures') !== undefined && Number(entry.attrs.failures) !== entry.failures ||
-          declared(entry.attrs, 'skipped') !== undefined && Number(entry.attrs.skipped) !== entry.skipped ||
-          extra > 100_000 - entry.synthetic || inventory.length + extra > 1_000_000) {
+      const tests = declared(entry.attrs, 'tests');
+      const failures = declared(entry.attrs, 'failures');
+      const skipped = declared(entry.attrs, 'skipped');
+      const errors = declared(entry.attrs, 'errors');
+      // Some reporters (including Node) count each immediate child suite as one result.
+      // Choose one convention for the entire tuple, never one per attribute.
+      const extraErrors = counts => {
+        const extra = (errors ?? counts.errors) - counts.errors;
+        // Collection errors may or may not be included in the reported tests total.
+        if (extra < 0 || (tests !== undefined && (tests < counts.tests || tests > counts.tests + counts.synthetic + extra)) ||
+            (failures !== undefined && failures !== counts.failures) ||
+            (skipped !== undefined && skipped !== counts.skipped)) return undefined;
+        return extra;
+      };
+      const extra = extraErrors(entry) ?? extraErrors(entry.direct);
+      if (extra === undefined || extra > 100_000 - entry.synthetic || inventory.length + extra > 1_000_000) {
         throw new Error('Inconsistent suite counters');
       }
       const name = `${entry.attrs.name || entry.tag} > [suite error]`;
       for (let n = 0; n < extra; n++) inventory.push({ name, status: 'fail' });
       entry.synthetic += extra;
-      entry.errors = errors;
+      entry.errors += extra;
     }
     if (parent && (entry.tag === 'testcase' || isSuite(entry.tag))) {
-      for (const key of ['tests', 'synthetic', 'errors', 'failures', 'skipped']) parent[key] += entry[key];
+      for (const key of tallyKeys) parent[key] += entry[key];
+      parent.direct.tests++;
+      for (const key of ['errors', 'failures', 'skipped']) parent.direct[key] += Number(entry[key] > 0);
     }
   }
 
@@ -102,7 +118,7 @@ export function parse(text) {
       } else if (isSuite(name) || name === 'testcase') {
         if (!isSuite(parent.tag)) return null;
       }
-      const entry = { tag: name, attrs, tests: 0, synthetic: 0, errors: 0, failures: 0, skipped: 0 };
+      const entry = { tag: name, attrs, ...tally(), direct: isSuite(name) ? tally() : undefined };
       if (name === 'testcase') {
         if (!attrs.name?.trim()) return null;
         entry.tests = 1;
@@ -115,10 +131,13 @@ export function parse(text) {
           else {
             parent[key]++;
             parent.synthetic++;
+            parent.direct[key]++;
+            parent.direct.synthetic++;
             inventory.push({ name: `${parent.attrs.name || parent.tag} > [suite ${name}]`, status: 'fail' });
           }
         } else if (name === 'skipped' && parent.tag === 'testcase') parent.skipped = 1;
       }
+      if (parent) parent.hasChildren = true;
       stack.push(entry);
       if (selfClosed) close();
     }

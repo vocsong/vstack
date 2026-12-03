@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<testsuites name="vitest tests" tests="1" failures="0" errors="0" time="0.0018684">
-    <testsuite name="suite.test.mjs" timestamp="2026-12-03T17:39:58.404Z" hostname="fixture-host" tests="1" failures="0" errors="0" skipped="0" time="0.0018684">
-        <testcase classname="suite.test.mjs" name="works" time="0.001096">
+<testsuites name="vitest tests" tests="1" failures="0" errors="0" time="0.0017814">
+    <testsuite name="suite.test.mjs" timestamp="2026-12-03T18:09:50.456Z" hostname="fixture-host" tests="1" failures="0" errors="0" skipped="0" time="0.0017814">
+        <testcase classname="suite.test.mjs" name="works" time="0.0010028">
         </testcase>
     </testsuite>
 </testsuites>

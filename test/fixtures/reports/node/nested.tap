@@ -3,51 +3,51 @@ TAP version 13
     # Subtest: works
     ok 1 - works
       ---
-      duration_ms: 0.3338
+      duration_ms: 0.3195
       type: 'test'
       ...
     # Subtest: later
     ok 2 - later # TODO
       ---
-      duration_ms: 0.0607
+      duration_ms: 0.0677
       type: 'test'
       ...
     1..2
 ok 1 - group
   ---
-  duration_ms: 0.9678
+  duration_ms: 0.9688
   type: 'suite'
   ...
 # Subtest: parent
     # Subtest: child
     ok 1 - child
       ---
-      duration_ms: 0.064
+      duration_ms: 0.0664
       type: 'test'
       ...
     1..1
 ok 2 - parent
   ---
-  duration_ms: 0.2172
+  duration_ms: 0.2234
   type: 'test'
   ...
 # Subtest: parent fail
     # Subtest: bad
     not ok 1 - bad
       ---
-      duration_ms: 0.09
+      duration_ms: 0.0956
       type: 'test'
-      location: 'scratch-path\\suite.cjs:1:204'
+      location: 'scratch-path\\nested\\suite.cjs:1:204'
       failureType: 'testCodeFailure'
       error: 'bad'
       code: 'ERR_TEST_FAILURE'
       stack: |-
-        TestContext.<anonymous> (scratch-path\suite.cjs:1:226)
+        TestContext.<anonymous> (scratch-path\nested\suite.cjs:1:226)
         Test.runInAsyncScope (node:async_hooks:214:14)
         Test.run (node:internal/test_runner/test:1047:25)
         Test.start (node:internal/test_runner/test:944:17)
         TestContext.test (node:internal/test_runner/test:373:20)
-        TestContext.<anonymous> (scratch-path\suite.cjs:1:204)
+        TestContext.<anonymous> (scratch-path\nested\suite.cjs:1:204)
         Test.runInAsyncScope (node:async_hooks:214:14)
         Test.run (node:internal/test_runner/test:1047:25)
         Test.processPendingSubtests (node:internal/test_runner/test:744:18)
@@ -56,9 +56,9 @@ ok 2 - parent
     1..1
 not ok 3 - parent fail
   ---
-  duration_ms: 0.1991
+  duration_ms: 0.2099
   type: 'test'
-  location: 'scratch-path\\suite.cjs:1:167'
+  location: 'scratch-path\\nested\\suite.cjs:1:167'
   failureType: 'subtestsFailed'
   error: '1 subtest failed'
   code: 'ERR_TEST_FAILURE'
@@ -71,4 +71,4 @@ not ok 3 - parent fail
 # cancelled 0
 # skipped 0
 # todo 1
-# duration_ms 81.2499
+# duration_ms 52.131
