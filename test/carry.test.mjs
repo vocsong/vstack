@@ -39,13 +39,16 @@ test('carry only a current matching PASS; diagnose stale, unsigned and non-passi
   for (const name of ['inputsSha256', 'definitionSha256']) {
     const stale = carry([signed], { ...fp, [name]: 'f'.repeat(64) });
     assert.equal(stale.status, 'STALE');
-    assert.ok(stale.reason);
+    assert.equal(stale.reason, 'CARRY_STALE');
+    assert.equal(stale.source, 'run');
+    assert.equal(stale.carriedFrom, undefined);
   }
   for (const bad of [report, { ...signed, binding: { candidate: 'f'.repeat(40) } }]) {
     const rejected = carry([bad]);
     assert.equal(rejected.status, 'NOT_RUN');
     assert.equal(rejected.reason, 'UNSIGNED_REPORT');
+    assert.equal(rejected.source, 'run');
   }
   const failed = signReport({ ...report, checks: [{ ...result, status: 'FAIL' }] }, { key: privateKey, keyId: 'ci' });
-  assert.equal(carry([failed]).status, 'NOT_RUN');
+  assert.deepEqual(carry([failed]), { ...check, ...fp, status: 'NOT_RUN', reason: 'CARRY_NOT_USABLE' });
 });

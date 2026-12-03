@@ -50,25 +50,31 @@ export function verifyAttestations(envelopes, { policy, task, binding, plan }) {
     const reject = (detail, code = 'INVALID_ATTESTATION', check) => {
       reasons.push({ code, detail: `attestations[${index}]: ${detail}`, ...(check ? { check } : {}) });
     };
+    const { payload, keyId } = envelope ?? {};
+    const key = keys.get(keyId);
+    const check = checks.get(payload?.check);
+    const fp = check && plan.fingerprints?.get(check.id);
+    const allowedEvidenceRole = check?.attestedBy?.some(role => key?.roles.includes(role));
+    // Unverified claims only attribute a diagnostic; they never satisfy a check.
+    const invalidEvidenceCheck = payload?.type === 'evidence' && allowedEvidenceRole &&
+      keyId !== task.implementer?.id && fp?.definitionSha256 && fp?.inputsSha256 ? check.id : undefined;
     const errors = validateShape(envelope, schema, 'attestation');
     if (errors.length) {
-      reject(errors.map(error => error.detail).join('; '));
+      reject(errors.map(error => error.detail).join('; '), 'INVALID_ATTESTATION',
+        errors.every(error => error.detail.startsWith('signature:')) ? invalidEvidenceCheck : undefined);
       continue;
     }
-    const { payload, keyId } = envelope;
-    const key = keys.get(keyId);
     if (!key || !validSignature(attestationDomain, payload, envelope.signature, key.publicKey)) {
-      reject('signature invalid or key not allowlisted');
+      reject('signature invalid or key not allowlisted', 'INVALID_ATTESTATION', invalidEvidenceCheck);
       continue;
     }
     const { type, role } = payload;
     const roles = key.roles;
-    const check = checks.get(payload.check);
     const problems = [];
+    if (keyId === task.implementer?.id) problems.push('implementer cannot attest their own change');
     switch (type) {
       case 'review':
         if (!roles.includes(role)) problems.push('key lacks the review role');
-        if (keyId === task.implementer?.id) problems.push('implementer cannot review their own change');
         break;
       case 'agent-review':
         if (!roles.includes('agent-controller')) problems.push('key lacks the agent-controller role');
@@ -81,7 +87,7 @@ export function verifyAttestations(envelopes, { policy, task, binding, plan }) {
         break;
       case 'evidence':
         if (!check) problems.push('evidence check is not in the plan');
-        else if (!check.attestedBy?.some(role => roles.includes(role))) problems.push('key has no role allowed by attestedBy');
+        else if (!allowedEvidenceRole) problems.push('key has no role allowed by attestedBy');
         break;
       case 'waiver':
         if (!roles.includes('approver')) problems.push('key lacks the approver role');
@@ -92,15 +98,25 @@ export function verifyAttestations(envelopes, { policy, task, binding, plan }) {
         if (!rules.get(payload.rule)?.approvals?.includes(role)) problems.push('approval is not required by a matched rule');
         break;
     }
+    if (type === 'evidence' && !problems.length && (!fp?.definitionSha256 || !fp?.inputsSha256)) {
+      reject('evidence check was not evaluated in this run', 'NOT_EVALUATED', check.id);
+      continue;
+    }
     const match = canonicalJSON(payload.binding) === canonicalJSON(binding);
     if (!match) reject('binding does not match the current candidate and task', 'STALE_ATTESTATION',
       type === 'evidence' && !problems.length ? check.id : undefined);
     for (const problem of problems) reject(problem);
     if (!match || problems.length) continue;
     if (type === 'evidence') {
-      const fp = plan.fingerprints?.get(check.id);
-      if (payload.definitionSha256 !== fp?.definitionSha256 || payload.inputsSha256 !== fp?.inputsSha256) {
+      if (payload.definitionSha256 !== fp.definitionSha256 || payload.inputsSha256 !== fp.inputsSha256) {
         reject('evidence fingerprint does not match the current check', 'STALE_ATTESTATION', check.id);
+        continue;
+      }
+      const { counts } = payload;
+      if (payload.status === 'PASS' && check.kinds?.some(kind => !['build', 'lint', 'types'].includes(kind)) &&
+          (!counts || counts.tests < Math.max(1, check.minTests ?? 1) || counts.pass !== counts.tests ||
+           counts.fail !== 0 || counts.skipped !== 0 || counts.todo !== 0 || counts.cancelled !== 0)) {
+        reject('PASS evidence must meet the minimum test count with every test passing', 'EVIDENCE_COUNTS', check.id);
         continue;
       }
     }

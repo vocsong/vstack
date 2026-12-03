@@ -14,7 +14,7 @@ const fields = new Map(Object.entries({
 }));
 const bindings = ['base', 'candidate', 'patch-id', 'policy-sha256', 'task-sha256'];
 const common = ['type', 'key', 'key-id', ...bindings];
-const options = Object.fromEntries([...common, ...fields.values()].flat().map(name => [name, { type: 'string' }]));
+const options = Object.fromEntries([...common, ...fields.values(), 'counts'].flat().map(name => [name, { type: 'string' }]));
 
 function privateKey(file) {
   // No workspace argument: reject paths inside a checkout (including linked worktrees),
@@ -43,7 +43,9 @@ export default async function run(raw) {
     const issues = [], seen = new Set();
     for (const { name } of tokens) {
       if (seen.has(name)) issues.push(`duplicate --${name}`);
-      if (!common.includes(name) && !typeFields?.includes(name)) issues.push(`--${name} is not valid for this type`);
+      if (!common.includes(name) && !typeFields?.includes(name) && !(v.type === 'evidence' && name === 'counts')) {
+        issues.push(`--${name} is not valid for this type`);
+      }
       seen.add(name);
     }
     for (const name of [...common, ...(typeFields ?? [])]) if (!v[name]) issues.push(`missing --${name}`);
@@ -51,6 +53,7 @@ export default async function run(raw) {
     if (v.blocking !== undefined && !/^\d+$/u.test(v.blocking)) issues.push('--blocking must be a nonnegative integer');
     if (issues.length) throw new Error(issues.join('; '));
     const payload = { type: v.type, binding: pick(v, bindings), ...pick(v, typeFields.filter(name => !name.startsWith('reviewer-'))) };
+    if (v.type === 'evidence' && v.counts !== undefined) payload.counts = JSON.parse(v.counts);
     if (v.type === 'agent-review') {
       payload.reviewer = { harness: v['reviewer-harness'], model: v['reviewer-model'], family: v['reviewer-family'] };
       payload.blocking = Number(v.blocking);

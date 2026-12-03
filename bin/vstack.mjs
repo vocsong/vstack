@@ -7,10 +7,13 @@ import replay from '../src/commands/replay.mjs';
 import { version } from '../src/verify.mjs';
 
 const usage = `vstack ${version} — AEVF verification engine
-  vstack plan|verify --workspace PATH --base SHA --candidate SHA --task FILE --task-sha256 HASH
+  vstack plan|verify|gate --workspace PATH --base SHA --candidate SHA --task FILE --task-sha256 HASH
     [--policy-from-base PATH | --policy FILE --policy-sha256 HASH] [--available a,b]
-  verify also accepts [--attestations FILE]... [--carry FILE]... [--logs DIR] [--runner-key FILE --runner-key-id ID]
-  vstack attest|gate|replay (not implemented in S1)
+  verify and gate also accept [--attestations FILE]... [--carry FILE]... [--runner-key FILE --runner-key-id ID]
+  verify also accepts [--logs DIR]; gate does not run checks.
+  vstack attest --type TYPE --key FILE --key-id ID --base SHA --candidate SHA --patch-id ID
+    --policy-sha256 HASH --task-sha256 HASH [type-specific flags; evidence accepts --counts JSON]
+  vstack replay (not implemented in S1)
 Policy defaults to .vstack/policy.json from the base commit. External inputs and logs must be outside the workspace.
 Exit codes: 0 PASS, 1 FAIL, 2 BLOCKED, 3 STALE, 4 POLICY_VIOLATION, 5 ERROR, 6 PASS_WITH_EXCEPTIONS.
 `;

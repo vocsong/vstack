@@ -187,18 +187,13 @@ async function verify(options, cleanupGitHome) {
           }
           let result;
           if (runnable) {
-            for (const report of carries) {
-              try {
-                const carried = carryForward([report], check, fp, { policy });
-                if (!carried) continue;
-                if (carried.status !== 'PASS') {
-                  reasons.push({ code: carried.reason, check: check.id, detail: `${check.id}: carry ${carried.status} (${carried.reason})` });
-                  if (options.execute !== false) continue;
-                }
-                if (!result || (result.status !== 'PASS' && carried.status === 'PASS') ||
-                    (result.status === 'NOT_RUN' && carried.status === 'STALE')) result = carried;
-              } catch (error) { hookFailed(error, 'carryForward', check.id); }
-            }
+            try {
+              const carried = carryForward(carries, check, fp, { policy });
+              if (carried && carried.status !== 'PASS') {
+                reasons.push({ code: carried.reason, check: check.id, detail: `${check.id}: carry ${carried.status} (${carried.reason})` });
+              }
+              if (carried?.status === 'PASS' || options.execute === false) result = carried;
+            } catch (error) { hookFailed(error, 'carryForward', check.id); }
           }
           if (!result && runnable && options.execute !== false && check.source === 'run' && !requiresAttestation) {
             try { result = await executeCheck(check, runnerOptions); }

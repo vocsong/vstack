@@ -20,7 +20,7 @@ function fixture() {
   const entry = { id: keyId, publicKey: publicKey.export({ type: 'spki', format: 'pem' }),
     roles: ['agent-controller', 'reviewer', 'approver', 'runner', 'policy-owner'] };
   const context = { binding, policy: { keys: [entry] }, task: { implementer: { id: 'builder', family: 'builder-family' } },
-    plan: { level: 'V2', checks: [{ id: 'external', attestedBy: ['runner'], waivable: true }],
+    plan: { level: 'V2', checks: [{ id: 'external', kinds: ['lint', 'unit'], attestedBy: ['runner'], waivable: true }],
       fingerprints: new Map([['external', fp]]), rules: [{ id: 'change', approvals: ['policy-owner'] }] } };
   return { context, entry, keyId, privateKey, envelope: payload => signAttestation(payload, { key: privateKey, keyId }) };
 }
@@ -36,6 +36,45 @@ test('Ed25519 signs the exact domain and canonical payload; all five envelope ty
   const { accepted, reasons } = verifyAttestations(all, context);
   assert.deepEqual(reasons, []);
   assert.deepEqual(accepted.map(a => a.type), all.map(a => a.payload.type));
+});
+
+test('PASS test evidence needs nonzero counts, the minimum test count and no non-passes', () => {
+  const { context, envelope } = fixture();
+  const check = context.plan.checks[0];
+  const { counts: _, ...withoutCounts } = evidence;
+  const verifyCounts = (value, status = 'PASS') => verifyAttestations([
+    envelope({ ...withoutCounts, status, ...(value === undefined ? {} : { counts: value }) }),
+  ], context);
+  for (const value of [undefined, { ...counts, tests: 0, pass: 0 }, { ...counts, pass: 0 },
+    ...['fail', 'skipped', 'todo', 'cancelled'].map(key => ({ ...counts, [key]: 1 }))]) {
+    assert.deepEqual(verifyCounts(value).accepted, []);
+    assert.equal(verifyCounts(value).reasons[0].code, 'EVIDENCE_COUNTS');
+  }
+  check.minTests = 2;
+  assert.equal(verifyCounts(counts).reasons[0].code, 'EVIDENCE_COUNTS');
+  assert.equal(verifyCounts({ ...counts, tests: 2, pass: 2 }).accepted.length, 1);
+  assert.equal(verifyCounts(undefined, 'FAIL').accepted.length, 1);
+  check.kinds = ['build', 'lint', 'types'];
+  assert.equal(verifyCounts(undefined).accepted.length, 1);
+});
+
+test('the implementer cannot sign any attestation type, even with all allowed roles', () => {
+  const { context, envelope, keyId } = fixture();
+  const signed = [review, agent, evidence, waiver, approval].map(envelope);
+  assert.equal(verifyAttestations(signed, context).accepted.length, 5);
+  context.task.implementer.id = keyId;
+  const result = verifyAttestations(signed, context);
+  assert.deepEqual(result.accepted.map(a => a.type), []);
+  assert.equal(result.reasons.length, 5);
+  for (const reason of result.reasons) assert.match(reason.detail, /implementer/);
+});
+
+test('a waivable check does not authorize a waiver from a key lacking the approver role', () => {
+  const { context, entry, envelope } = fixture();
+  entry.roles = ['runner'];
+  const result = verifyAttestations([envelope(waiver)], context);
+  assert.deepEqual(result.accepted, []);
+  assert.match(result.reasons[0].detail, /lacks the approver role/);
 });
 
 test('agent reviews reject same family, blocking findings, missing family and excessive levels', () => {
@@ -67,6 +106,7 @@ test('collects bad envelopes without accepting wrong roles, wrong bindings, tamp
   assert.match(result.reasons[0].detail, /role/);
   context.task.implementer.id = good.keyId;
   assert.match(verifyAttestations([good], context).reasons[0].detail, /implementer/);
+  context.task.implementer.id = 'builder';
   context.plan.checks[0].waivable = false;
   assert.match(verifyAttestations([envelope(waiver)], context).reasons[0].detail, /waivable/);
   entry.roles.push('policy-owner');

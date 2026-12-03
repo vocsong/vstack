@@ -9,7 +9,8 @@ const reasonOutcomes = {
 
 // Rejected inputs cannot satisfy a requirement. They don't defeat other current,
 // trusted evidence for that requirement (including a fresh execution after stale carry).
-const advisory = new Set(['INVALID_ATTESTATION', 'STALE_ATTESTATION', 'UNSIGNED_REPORT', 'CARRY_STALE', 'CARRY_NOT_USABLE']);
+const evidenceStaleCodes = new Set(['INVALID_ATTESTATION', 'STALE_ATTESTATION']);
+const advisory = new Set([...evidenceStaleCodes, 'NOT_EVALUATED', 'EVIDENCE_COUNTS', 'UNSIGNED_REPORT', 'CARRY_STALE', 'CARRY_NOT_USABLE']);
 const criterionOrder = ['FAIL', 'ERROR', 'STALE', 'BLOCKED', 'NOT_RUN', 'WAIVED', 'PASS'];
 const statusCodes = new Map(Object.entries({ FAIL: 'CHECK_FAILED', ERROR: 'CHECK_ERROR', STALE: 'CHECK_STALE',
   WAIVED: 'CHECK_WAIVED', NOT_RUN: 'CHECK_NOT_RUN', BLOCKED: 'CHECK_BLOCKED' }));
@@ -18,7 +19,7 @@ export function decide({ plan, results, attestations, reasons }) {
   const all = [...reasons, ...plan.violations, ...plan.errors];
   const byId = new Map(results.map(result => [result.id, result]));
   const statuses = new Map();
-  const staleEvidence = new Set(reasons.filter(reason => reason.code === 'STALE_ATTESTATION').map(reason => reason.check));
+  const staleEvidence = new Set(reasons.filter(reason => evidenceStaleCodes.has(reason.code)).map(reason => reason.check));
   const waivers = new Set(attestations.filter(a => a.type === 'waiver' && a.roles.includes('approver')).map(a => a.payload.check));
   for (const check of plan.checks) {
     const result = byId.get(check.id);
@@ -32,7 +33,8 @@ export function decide({ plan, results, attestations, reasons }) {
     statuses.set(check.id, status);
     if (status === 'PASS') continue;
     const code = status === 'BLOCKED' && result?.reason === 'NOT_IMPLEMENTED' ? 'NOT_IMPLEMENTED' : statusCodes.get(status);
-    all.push({ code, check: check.id, detail: `${check.id}: ${status}${result?.reason ? ` (${result.reason})` : ''}` });
+    const detail = `${check.id}: ${status}${result?.reason ? ` (${result.reason})` : ''}`;
+    all.push({ code, check: check.id, detail: result?.detail ? `${detail}: ${result.detail}` : detail });
   }
   for (const rule of plan.rules) {
     for (const role of rule.approvals ?? []) {

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { decide } from '../src/gate.mjs';
-import { signAttestation, verifyReport } from '../src/attest.mjs';
+import { signAttestation, signReport, verifyReport } from '../src/attest.mjs';
 import { sha256 } from '../src/policy.mjs';
 
 const cli = fileURLToPath(new URL('../bin/vstack.mjs', import.meta.url));
@@ -45,7 +45,8 @@ function fixture(ctx, checks, level = 'V0') {
     keys.push({ id, roles, publicKey: publicKey.export({ type: 'spki', format: 'pem' }) });
     const file = join(root, `${id}.pem`);
     writeFileSync(file, privateKey.export({ type: 'pkcs8', format: 'pem' }));
-    return { id, file, sign: payload => signAttestation(payload, { key: privateKey, keyId: id }) };
+    const signing = { key: privateKey, keyId: id };
+    return { id, file, sign: payload => signAttestation(payload, signing), signRun: report => signReport(report, signing) };
   };
   const policy = { version: 2, protected: [], rules: [], fallback: { id: 'fallback', level, require: [] }, checks, keys };
   const task = { version: 2, id: 'task', level, implementer: { id: 'builder', family: 'home' }, scope: { include: ['**'] },
@@ -61,9 +62,9 @@ function fixture(ctx, checks, level = 'V0') {
   return { root, cwd, policy, key, run, invoke, save, advance: (file, text) => { candidate = commit(file, text); } };
 }
 
-function evidenceFor(report, status = 'PASS') {
+function evidenceFor(report, status = 'PASS', check = 'external') {
   assert.ok(Array.isArray(report.checks), 'gate must emit an actual report');
-  const { id, inputsSha256, definitionSha256 } = checkStatus(report, 'external');
+  const { id, inputsSha256, definitionSha256 } = checkStatus(report, check);
   return { type: 'evidence', binding: report.binding, check: id, status, inputsSha256, definitionSha256, counts, ref: 'ci/1' };
 }
 
@@ -88,6 +89,25 @@ test('decision reports every failing requirement and uses v2 precedence and lite
   for (const { id } of results.slice(0, -1)) assert.ok(d.reasons.some(r => r.check === id));
 });
 
+test('CLI help describes attest and gate as available commands', () => {
+  const help = execFileSync(process.execPath, [cli, '--help'], { encoding: 'utf8' });
+  assert.match(help, /vstack attest --type/);
+  assert.match(help, /vstack (?:[\w]+\|)*gate --workspace/);
+  assert.doesNotMatch(help, /(?:attest|gate)[^\n]*not implemented/);
+});
+
+test('check reasons retain runner detail such as the unsupported shim path', async () => {
+  const detail = 'Use node <entry.js> instead of C:\\tools\\npm.cmd';
+  const failed = { id: 'run', kinds: ['lint'], source: 'run', status: 'ERROR', reason: 'SHELL_SHIM_UNSUPPORTED', detail,
+    definitionSha256: 'a'.repeat(64), inputsSha256: 'b'.repeat(64) };
+  const result = decide({ plan: { checks: [runCheck], violations: [], errors: [], rules: [], reviews: [], criteria: [] },
+    results: [failed], attestations: [], reasons: [] });
+  assert.equal(result.exitCode, 5);
+  assert.ok(result.reasons.some(r => r.code === 'CHECK_ERROR' && r.check === 'run' && r.detail.includes(detail)));
+  const { default: schema } = await import('../schemas/report.schema.json', { with: { type: 'json' } });
+  assertShape(failed, schema.properties.checks.items, schema);
+});
+
 test('CLI gate passes using a carried result and CLI-signed evidence; otherwise does not run checks', async ctx => {
   const f = fixture(ctx, [runCheck, external]);
   const runner = f.key('ci', ['runner']);
@@ -104,7 +124,7 @@ test('CLI gate passes using a carried result and CLI-signed evidence; otherwise 
   const args = ['attest', '--type', 'evidence', '--key', runner.file, '--key-id', runner.id, '--base', binding.base,
     '--candidate', binding.candidate, '--patch-id', binding.patchId, '--policy-sha256', binding.policySha256,
     '--task-sha256', binding.taskSha256, '--check', ev.check, '--status', ev.status,
-    '--inputs-sha256', ev.inputsSha256, '--definition-sha256', ev.definitionSha256, '--ref', ev.ref];
+    '--inputs-sha256', ev.inputsSha256, '--definition-sha256', ev.definitionSha256, '--ref', ev.ref, '--counts', JSON.stringify(counts)];
   const signed = f.invoke(args);
   assert.equal(signed.code, 0, JSON.stringify(signed.report));
   const { report, code } = f.run('gate', '--carry', carry, '--attestations', f.save('evidence.json', signed.report));
@@ -176,8 +196,60 @@ test('mismatched runner identity blocks without signing; changed inputs are stal
   const mixed = f.run('gate', '--carry', f.save('current.json', current.report), '--carry', unsignedFile, '--carry', carried);
   assert.equal(mixed.code, 0);
   assert.equal(mixed.report.checks[0].status, 'PASS');
-  assert.ok(mixed.report.reasons.some(r => r.code === 'UNSIGNED_REPORT'));
-  assert.ok(mixed.report.reasons.some(r => r.code === 'CARRY_STALE'));
+  const carryReasons = ({ report }) => report.reasons.filter(r => r.code.startsWith('CARRY_') || r.code === 'UNSIGNED_REPORT').map(r => r.code);
+  assert.deepEqual(carryReasons(mixed), [], 'usable carry takes precedence over both rejected reports');
+  const rejected = f.run('gate', '--carry', unsignedFile, '--carry', carried);
+  assert.equal(rejected.code, 3);
+  assert.deepEqual(carryReasons(rejected), ['CARRY_STALE'], 'stale takes precedence over unsigned');
+});
+
+test('gate cannot carry a PASS blocked by a per-check reason in its signed report', ctx => {
+  const f = fixture(ctx, [runCheck]);
+  const runner = f.key('runner', ['runner']);
+  const prior = f.run('verify');
+  assert.equal(prior.code, 0);
+  assert.equal(checkStatus(prior.report, 'run').status, 'PASS');
+  const blocked = runner.signRun({ ...prior.report, outcome: 'BLOCKED',
+    reasons: [{ code: 'NOT_IMPLEMENTED', check: 'run', detail: 'Inventory comparison unavailable' }] });
+  assert.equal(verifyReport(blocked, { policy: f.policy }).ok, true);
+  const next = f.run('gate', '--carry', f.save('blocked.json', blocked));
+  assert.equal(next.code, 2);
+  assert.equal(checkStatus(next.report, 'run').status, 'NOT_RUN');
+  assert.ok(next.report.reasons.some(r => r.code === 'CARRY_NOT_USABLE' && r.check === 'run'));
+});
+
+test('candidate A evidence in a signed report cannot satisfy attestation on candidate B', ctx => {
+  const needs = { ...runCheck, needs: ['remote'], attestedBy: ['runner'] };
+  const f = fixture(ctx, [{ ...external, inputs: ['input.txt'] }, needs]);
+  const ci = f.key('ci', ['runner']);
+  const empty = f.run('gate', '--available', 'remote-unavailable').report;
+  const runEvidence = evidenceFor(empty, 'PASS', 'run');
+  const evidenceFile = f.save('evidence.json', [ci.sign(evidenceFor(empty)), ci.sign(runEvidence)]);
+  const prior = f.run('gate', '--available', 'remote-unavailable', '--attestations', evidenceFile,
+    '--runner-key', ci.file, '--runner-key-id', ci.id);
+  assert.equal(prior.code, 0);
+  assert.ok(prior.report.checks.every(c => c.source === 'attested' && c.status === 'PASS'));
+  f.advance('other.txt', 'unrelated\n');
+  const next = f.run('gate', '--available', 'remote-unavailable', '--carry', f.save('attested.json', prior.report));
+  assert.notEqual(next.report.binding.candidate, prior.report.binding.candidate);
+  assert.deepEqual(next.report.checks.map(c => c.inputsSha256), prior.report.checks.map(c => c.inputsSha256));
+  assert.equal(next.code, 2);
+  assert.ok(next.report.checks.every(c => c.status === 'NOT_RUN'));
+  assert.equal(next.report.reasons.filter(r => r.code === 'CARRY_NOT_USABLE').length, 2);
+});
+
+test('valid evidence on a check not evaluated after runner-key mismatch is advisory', ctx => {
+  const f = fixture(ctx, [external]);
+  const ci = f.key('ci', ['runner']), reviewer = f.key('reviewer', ['reviewer']);
+  const evidence = ci.sign(evidenceFor(f.run('gate').report));
+  const blocked = f.run('verify', '--runner-key', reviewer.file, '--runner-key-id', ci.id,
+    '--attestations', f.save('evidence.json', evidence));
+  assert.equal(blocked.code, 2);
+  assert.deepEqual(blocked.report.checks, []);
+  assert.ok(blocked.report.reasons.some(r => r.code === 'RUNNER_KEY_MISMATCH'));
+  assert.ok(blocked.report.reasons.some(r => r.code === 'NOT_EVALUATED' && r.check === 'external'));
+  assert.ok(!blocked.report.reasons.some(r => r.code === 'STALE_ATTESTATION'));
+  assert.equal(blocked.report.attestations[0].accepted, false);
 });
 
 test('waivers are exceptions; unauthorized evidence and waivers cannot satisfy a check', ctx => {
@@ -187,6 +259,10 @@ test('waivers are exceptions; unauthorized evidence and waivers cannot satisfy a
   const evidence = evidenceFor(empty);
   const waiver = { type: 'waiver', binding: empty.binding, check: 'external', reason: 'Documented exception' };
   const gate = (...items) => f.run('gate', '--attestations', f.save('items.json', items));
+  const unprivileged = gate(ci.sign(waiver));
+  assert.equal(unprivileged.code, 2);
+  assert.equal(unprivileged.report.attestations[0].accepted, false);
+  assert.ok(unprivileged.report.reasons.some(r => /lacks the approver role/.test(r.detail)));
   const waived = gate(approver.sign(waiver));
   assert.equal(waived.code, 6);
   assert.equal(waived.report.checks[0].status, 'WAIVED');
@@ -209,6 +285,24 @@ test('waivers are exceptions; unauthorized evidence and waivers cannot satisfy a
   const denied = gate(approver.sign({ ...waiver, binding: f.run('gate').report.binding }));
   assert.equal(denied.code, 2);
   assert.ok(denied.report.reasons.some(r => /not waivable/.test(r.detail)));
+});
+
+test('signature and encoding failures leave only stale evidence, but wrong-role evidence blocks', ctx => {
+  const f = fixture(ctx, [external]);
+  const ci = f.key('ci', ['runner']), reviewer = f.key('reviewer', ['reviewer']);
+  const evidence = evidenceFor(f.run('gate').report);
+  const valid = ci.sign(evidence);
+  const gate = item => f.run('gate', '--attestations', f.save('evidence.json', item));
+  for (const signature of ['bad', `${valid.signature[0] === 'A' ? 'B' : 'A'}${valid.signature.slice(1)}`]) {
+    const stale = gate({ ...valid, signature });
+    assert.equal(stale.code, 3);
+    assert.equal(stale.report.criteria[0].status, 'STALE');
+    assert.ok(stale.report.reasons.some(r => r.code === 'INVALID_ATTESTATION' && r.check === 'external'));
+  }
+  const blocked = gate(reviewer.sign(evidence));
+  assert.equal(blocked.code, 2);
+  assert.equal(blocked.report.criteria[0].status, 'NOT_RUN');
+  assert.ok(blocked.report.reasons.some(r => /role allowed by attestedBy/.test(r.detail)));
 });
 
 test('V2 counts an independent agent, V4 requires two human keys and rule approval', ctx => {

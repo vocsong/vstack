@@ -127,6 +127,7 @@
       "properties": {
         "id": { "type": "string" }, "kinds": { "$ref": "#/$defs/strings" }, "status": { "$ref": "#/$defs/status" },
         "source": { "enum": ["run", "attested", "carried"] }, "carriedFrom": { "$ref": "#/$defs/oid" }, "reason": { "type": "string" },
+        "detail": { "type": "string" },
         "exitCode": { "type": ["integer", "null"] }, "signal": { "$ref": "#/$defs/nullableString" }, "durationMs": { "type": "number", "minimum": 0 },
         "counts": { "$ref": "#/$defs/counts" }, "inventorySha256": { "$ref": "#/$defs/sha256" },
         "definitionSha256": { "$ref": "#/$defs/nullableHash" }, "inputsSha256": { "$ref": "#/$defs/nullableHash" },
