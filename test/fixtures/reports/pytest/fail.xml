@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="0.036" timestamp="2026-12-04T01:40:03.852002+08:00" hostname="fixture-host"><testcase classname="test_suite" name="test_fails" time="0.000"><failure message="assert 1 == 2">def test_fails():
+&gt;       assert 1 == 2
+E       assert 1 == 2
+
+test_suite.py:2: AssertionError</failure></testcase></testsuite></testsuites>

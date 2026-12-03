@@ -1,60 +1,148 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve as absolutePath } from 'node:path';
+import { canonicalJSON } from './attest.mjs';
 import { resolveExecutable } from './exec.mjs';
-import { parse } from './reports/tap.mjs';
+import { parse as parseTap } from './reports/tap.mjs';
+import { maxReportBytes, parse as parseJunit } from './reports/junit.mjs';
+import { parse as parseJson } from './reports/json.mjs';
 
+const parsers = new Map([['tap', parseTap], ['junit', parseJunit], ['json', parseJson]]);
+const outputLimit = 2 * 1024 * 1024;
+const tailLimit = 4096;
+const missing = 'MISSING_OR_INCOMPLETE_TEST_SUMMARY';
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+
+function diagnosticTail(bytes) {
+  let start = Math.max(0, bytes.length - tailLimit);
+  if (start) while ((bytes[start] & 0xc0) === 0x80) start++;
+  const chars = [...bytes.toString('utf8', start)];
+  // Replacement characters for malformed input can take more bytes than the input did.
+  let length = Buffer.byteLength(chars.join('')), trim = 0;
+  while (length > tailLimit) length -= Buffer.byteLength(chars[trim++]);
+  return chars.slice(trim).join('');
+}
+
+/** Read only a regular report file, with a hard limit even if the file grows after stat. */
+function readReport(path) {
+  try {
+    if (!lstatSync(path).isFile()) return undefined;
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = fstatSync(fd);
+      if (!info.isFile() || info.size > maxReportBytes) return undefined;
+      const blocks = [], buffer = Buffer.allocUnsafe(64 * 1024);
+      let total = 0;
+      for (;;) {
+        const n = readSync(fd, buffer, 0, Math.min(buffer.length, maxReportBytes + 1 - total), null);
+        if (!n) return Buffer.concat(blocks, total);
+        total += n;
+        if (total > maxReportBytes) return undefined;
+        blocks.push(Buffer.from(buffer.subarray(0, n)));
+      }
+    } finally { closeSync(fd); }
+  } catch { return undefined; }
+}
+
+/** Execute an argv check with no shell and capture both output streams in arrival order. */
 export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime }) {
   const identity = { id: check.id, kinds: check.kinds, source: 'run' };
-  if (!['exit', 'tap'].includes(check.report)) {
-    return Promise.resolve({ ...identity, status: 'BLOCKED', reason: 'NOT_IMPLEMENTED' });
-  }
   return new Promise(resolve => {
     const started = Date.now();
-    const hash = createHash('sha256');
-    const output = [];
-    let size = 0, problem, settled, timer, killDeadline;
-    const [argv0, ...args] = check.argv;
-    let child;
+    const stdoutHash = createHash('sha256'), output = [], stdout = [];
+    const parse = parsers.get(check.report);
+    let size = 0, problem, detail, settled, timer, killDeadline;
+    let child, reportDir, reportPath, reportSha256, executable;
     try {
-      const executable = argv0 === 'node' ? process.execPath : resolveExecutable(argv0, cwd, env);
-      child = spawn(executable, args, { cwd, env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+      let argv = check.argv;
+      if (argv.some(arg => arg.includes('{report}'))) {
+        reportDir = mkdtempSync(join(absolutePath(tmpDir), 'report-'));
+        reportPath = join(reportDir, 'report');
+        argv = argv.map(arg => arg.replaceAll('{report}', () => reportPath));
+      }
+      const [command, ...args] = argv;
+      const resolved = command === 'node' ? process.execPath : resolveExecutable(command, cwd, env);
+      executable = { argv0: check.argv[0], resolved };
+      if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(resolved)) {
+        problem = 'SHELL_SHIM_UNSUPPORTED';
+        detail = `Cannot run shell shim ${resolved}; use node <entry.js> instead.`;
+        return finish('ERROR', null, null);
+      }
+      child = spawn(resolved, args, { cwd, env, shell: false, windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'] });
     } catch {
       problem = 'SPAWN_ERROR';
       return finish('ERROR', null, null);
     }
-    function finish(status, exitCode, signal, counts) {
+
+    function finish(status, exitCode, signal, parsed) {
       if (settled) return;
       settled = true;
       clearTimeout(timer); clearTimeout(killDeadline);
-      resolve({ ...identity, status, ...(problem ? { reason: problem } : {}), exitCode, signal,
-        durationMs: Date.now() - started, stdoutSha256: hash.digest('hex'), ...(counts ? { counts } : {}) });
+      if (reportDir) {
+        // The enclosing verify invocation also removes its temporary directory.
+        try { rmSync(reportDir, { recursive: true, force: true }); } catch { /* best effort */ }
+      }
+      const combined = Buffer.concat(output, size);
+      let log;
+      if (logsDir !== undefined) {
+        try {
+          const safeId = check.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+          const path = join(logsDir, `${safeId}-${started}-${randomUUID()}.log`);
+          writeFileSync(path, combined, { flag: 'wx', mode: 0o600 });
+          log = { path, sha256: sha256(combined) };
+        } catch {
+          if (status !== 'ERROR') {
+            status = 'ERROR';
+            problem = 'LOG_WRITE_ERROR';
+          }
+        }
+      }
+      resolve({ ...identity, status, ...(problem ? { reason: problem } : {}), ...(detail ? { detail } : {}),
+        exitCode, signal, durationMs: Date.now() - started, ...(executable ? { executable } : {}),
+        stdoutSha256: stdoutHash.digest('hex'), ...(reportSha256 ? { reportSha256 } : {}),
+        ...(parsed ? { counts: parsed.counts, inventorySha256: sha256(canonicalJSON(parsed.inventory)) } : {}),
+        diagnostics: { tail: diagnosticTail(combined) }, ...(log ? { log } : {}) });
     }
+
     function abort(reason) {
       if (problem || settled) return;
       problem = reason;
       child.kill('SIGKILL');
       killDeadline = setTimeout(() => {
-        child.stdout.destroy(); child.unref(); finish('ERROR', null, null);
+        child.stdout.destroy(); child.stderr.destroy(); child.unref(); finish('ERROR', null, null);
       }, 1000);
     }
-    timer = setTimeout(() => abort('TIMEOUT'), check.timeoutMs);
-    child.stdout.on('data', bytes => {
+    function capture(bytes, isStdout) {
       if (settled || problem) return;
       size += bytes.length;
-      if (size > 2 * 1024 * 1024) return abort('OUTPUT_LIMIT');
-      hash.update(bytes);
-      if (check.report === 'tap') output.push(bytes);
-    });
+      output.push(bytes);
+      if (isStdout) {
+        stdoutHash.update(bytes);
+        if (parse && !reportPath) stdout.push(bytes);
+      }
+      if (size > outputLimit) abort('OUTPUT_LIMIT');
+    }
+    timer = setTimeout(() => abort('TIMEOUT'), check.timeoutMs);
+    child.stdout.on('data', bytes => capture(bytes, true));
+    child.stderr.on('data', bytes => capture(bytes, false));
     child.on('error', () => { problem ??= 'SPAWN_ERROR'; finish('ERROR', null, null); });
     child.on('close', (code, signal) => {
-      const counts = check.report === 'tap' ? parse(Buffer.concat(output).toString('utf8'))?.counts : undefined;
+      if (settled) return;
       if (problem || signal) { problem ??= 'SIGNAL'; return finish('ERROR', code, signal); }
-      if (code !== 0) return finish('FAIL', code, signal, counts);
-      if (check.report === 'tap' && (!counts || counts.tests < (check.minTests ?? 1) || counts.pass !== counts.tests)) {
-        problem = 'MISSING_OR_INCOMPLETE_TEST_SUMMARY';
-        return finish('FAIL', code, signal, counts);
+      const report = reportPath ? readReport(reportPath) : parse ? Buffer.concat(stdout) : undefined;
+      if (reportPath && report) reportSha256 = sha256(report);
+      let parsed;
+      if (parse && report?.length) {
+        try { parsed = parse(new TextDecoder('utf-8', { fatal: true }).decode(report)); }
+        catch { /* Invalid or incomplete report. */ }
       }
-      finish('PASS', code, signal, counts);
+      if ((reportPath && !report?.length) || (code === 0 && parse &&
+          (!parsed || parsed.counts.tests < Math.max(1, check.minTests ?? 1) || parsed.counts.pass !== parsed.counts.tests))) {
+        problem = missing;
+      }
+      finish(code !== 0 || problem ? 'FAIL' : 'PASS', code, signal, parsed);
     });
   });
 }

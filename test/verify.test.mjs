@@ -471,13 +471,13 @@ test('nonzero is FAIL, spawn failure and timeout are ERROR', async ctx => {
 
 test('TAP parser detects inconsistent and duplicate counters; runner rejects skipped, empty and absent tests', async ctx => {
   const r = repo(ctx), p = policy();
-  const tap = 'TAP version 13\n# tests 1\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n';
+  const tap = 'TAP version 13\nok 1 - sample\n1..1\n# tests 1\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n';
   assert.equal(parse(tap).counts.tests, 1);
   assert.equal(parse(tap + '# fail 0\n'), null);
   assert.equal(parse(tap.replace('# pass 1', '# pass 0')), null);
   p.checks[0] = check({ kinds: ['unit'], report: 'tap' });
-  for (const output of ['', tap.replace('# tests 1', '# tests 0').replace('# pass 1', '# pass 0'),
-    tap.replace('# pass 1', '# pass 0').replace('# skipped 0', '# skipped 1')]) {
+  for (const output of ['', tap.replace('ok 1 - sample\n1..1', '1..0').replace('# tests 1', '# tests 0').replace('# pass 1', '# pass 0'),
+    tap.replace('ok 1 - sample', 'ok 1 - sample # SKIP').replace('# pass 1', '# pass 0').replace('# skipped 0', '# skipped 1')]) {
     p.checks[0].argv = [process.execPath, '-e', `process.stdout.write(${JSON.stringify(output)})`];
     const result = await run(r, p);
     assert.equal(result.outcome, 'FAIL');
@@ -502,7 +502,7 @@ test('V2 plan requires independent review even with passing multi-kind TAP and s
   assert.ok(report.attestations.every(a => !a.accepted));
 });
 
-test('missing needs and attested checks are NOT_RUN; later reporter formats are BLOCKED', async ctx => {
+test('missing needs and attested checks are NOT_RUN; available checks ingest JUnit and JSON', async ctx => {
   const r = repo(ctx), p = policy();
   p.checks[0].needs = ['test-capability'];
   p.checks[0].attestedBy = ['runner'];
@@ -513,12 +513,13 @@ test('missing needs and attested checks are NOT_RUN; later reporter formats are 
   p.checks.pop();
   for (const format of ['junit', 'json']) {
     p.checks[0].report = format;
+    const output = readFileSync(new URL(`./fixtures/reports/vitest/pass.${format === 'junit' ? 'xml' : 'json'}`, import.meta.url), 'utf8');
+    p.checks[0].argv = ['node', '-e', `process.stdout.write(${JSON.stringify(output)})`];
     const { code, report } = cliRun(inputs(r, p), 'verify', { extra: ['--available', 'test-capability'] });
-    assert.equal(code, 2, format);
-    assert.equal(report.outcome, 'BLOCKED');
-    assert.equal(report.checks[0].status, 'BLOCKED');
-    assert.equal(report.checks[0].reason, 'NOT_IMPLEMENTED');
-    assert.ok(report.reasons.some(r => r.code === 'NOT_IMPLEMENTED' && r.check === 'lint'));
+    assert.equal(code, 0, format);
+    assert.equal(report.outcome, 'PASS');
+    assert.equal(report.checks[0].status, 'PASS');
+    assert.equal(report.checks[0].counts.pass, 1);
   }
 });
 
