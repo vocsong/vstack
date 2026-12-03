@@ -2,6 +2,14 @@
 
 AEVF turns “the agent says it’s done” into a reproducible pass/fail decision. This MVP is a standalone Node CLI. Vocs Code, Claude Code, Pi, Codex, or a CI runner can invoke the same command; no model API, external service, or runtime npm dependency is required.
 
+## Framework specification
+
+[Read the full AEVF v1.0 specification (PDF, 41 pages)](docs/AEVF_v1.0_Agentic_Engineering_Verification_Framework.pdf).
+
+The specification is the **proposed standard**: 217 controls across 15 verification domains, assurance levels V0–V4, lifecycle gates, independent review, evidence and policy, coding-agent integrations, and the implementation roadmap. It is not a certification or a claim that all controls are implemented.
+
+This repository’s **v0.1 MVP** implements the standalone CLI and portable skill. For current behavior and how to run the gate, see [the operator guide](docs/operator-guide.md).
+
 ## Try it
 
 With Git and Node.js 22 or newer:
