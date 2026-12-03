@@ -140,11 +140,18 @@ Report v2 (`schemas/report.schema.json`): `schemaVersion: 2`, `vstack` version, 
 reason?}, `outcome`, `reasons[]` {code, detail, check?}, optional `signature` {keyId, value} over the
 report without `signature`.
 
-CheckResult: `{id, kinds, source: "run"|"attested"|"carried", status, reason?, exitCode?, signal?,
-durationMs?, counts? {tests, pass, fail, skipped, todo, cancelled}, inventorySha256?,
+CheckResult: `{id, kinds, source: "run"|"attested"|"carried", status, reason?, detail?, exitCode?,
+signal?, durationMs?, counts? {tests, pass, fail, skipped, todo, cancelled}, inventorySha256?,
 executable? {argv0, resolved}, definitionSha256, inputsSha256, stdoutSha256?, reportSha256?,
-diagnostics? {tail}, log? {path, sha256}}`. `diagnostics.tail` is at most 4 KiB of combined
-stdout/stderr; full output goes to `--logs DIR` (outside the workspace) when given.
+diagnostics? {tail}, log? {path, sha256}, carriedFrom?}`. `detail` is a human-readable
+explanation of `reason` (e.g. the shim path for `SHELL_SHIM_UNSUPPORTED`) and the gate copies it
+into the run's reasons. `carriedFrom` is the candidate of the signed report a carried result came
+from. `diagnostics.tail` is at most 4 KiB of combined stdout/stderr; full output goes to
+`--logs DIR` (outside the workspace) when given.
+
+Carry-forward only ever carries a result that AEVF **ran** (`source: "run"`) for a `run` check that
+does not require an attestation, from a signed report in which no reason names that check. Checks
+satisfied by attestations need a fresh attestation bound to the current candidate.
 
 ## Module contracts (S1 creates all files; later slices replace bodies, not signatures)
 
@@ -183,7 +190,7 @@ parse(text /* string */) → { counts: {tests, pass, fail, skipped, todo, cancel
 canonicalJSON(value) → string                                   // sorted keys, no whitespace
 signAttestation(payload, { key /* private */, keyId }) → Envelope
 verifyAttestations(envelopes /* parsed JSON array */, { policy, task, binding, plan }) → { accepted: [{ type, keyId, roles, payload }], reasons: Reason[] }
-signReport(report, { key /* private */, keyId }) → report & { signature: { keyId, value } }   // signs canonicalJSON(report without signature)
+signReport(report, { key /* private */, keyId }) → report & { signature: { keyId, value } }   // signs "vstack-report-v2\n" + canonicalJSON(report without signature)
 verifyReport(report, { policy }) → { ok: boolean, keyId?, reasons: Reason[] }
 // carry.mjs — reports = parsed --carry files
 carryForward(reports, check, fp /* {definitionSha256, inputsSha256} */, { policy }) → CheckResult /* source "carried" */ | null
