@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync, rmSync, utimesSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, isAbsolute, join } from 'node:path';
 import childProcess, { execFileSync, spawnSync } from 'node:child_process';
@@ -193,7 +193,8 @@ test('Git is resolved once per plan and verify run', async ctx => {
   let resolutions = 0;
   ctx.mock.method(realpathSync, 'native', (path, ...args) => {
     const actual = native(path, ...args);
-    if (/^git(?:\.exe)?$/i.test(basename(path))) resolutions++;
+    // A PATH ancestor can be named Git (e.g. C:\Program Files\Git).
+    if (/^git(?:\.exe)?$/i.test(basename(path)) && statSync(actual).isFile()) resolutions++;
     return actual;
   });
   const planned = await preparePlan(i);
@@ -205,21 +206,47 @@ test('Git is resolved once per plan and verify run', async ctx => {
   assert.equal(resolutions, 2, 'one more Git lookup for verify, including post-check calls');
 });
 
-test('Git invocations pin stat and cache behavior and use a fresh index after a check', ctx => {
-  const r = repo(ctx), trace = join(r.root, 'git-trace.jsonl');
-  const { code, report } = cliRun(inputs(r), 'verify', { env: { ...process.env, GIT_TRACE2_EVENT: trace } });
-  assert.equal(code, 0, JSON.stringify(report.reasons));
-  const calls = readFileSync(trace, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line))
-    .filter(event => event.event === 'start').map(event => event.argv);
-  assert.ok(calls.some(argv => argv.includes('patch-id')));
-  for (const argv of calls) {
-    assert.ok(argv.includes('core.fsmonitor=false'), JSON.stringify(argv));
-    assert.ok(argv.includes('core.untrackedCache=false'), JSON.stringify(argv));
-    assert.ok(argv.includes('core.ignoreStat=false'), JSON.stringify(argv));
-    assert.ok(argv.includes('core.trustctime=true'), JSON.stringify(argv));
-    assert.ok(argv.includes('core.checkStat=default'), JSON.stringify(argv));
+test('Git invocations pin stat and cache behavior and use a fresh index after a check', async ctx => {
+  const r = repo(ctx), marker = join(r.root, 'ran'), p = policy();
+  p.checks[0].argv = ['node', '-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran')`];
+  const listing = Buffer.from(r.git('ls-tree', '-r', '-z', '--full-tree', r.candidate));
+  const calls = [];
+  const record = method => {
+    const launch = childProcess[method];
+    return ctx.mock.method(childProcess, method, (file, argv, options) => {
+      // The only non-Git child in this fixture is the Node check.
+      if (file !== process.execPath) {
+        calls.push({ argv, index: options.env.GIT_INDEX_FILE, input: options.input, afterCheck: existsSync(marker) });
+      }
+      return launch(file, argv, options);
+    });
+  };
+  const mocks = [record('spawn'), record('spawnSync')];
+  syncBuiltinESMExports();
+  try {
+    const report = await run(r, p);
+    assert.equal(report.outcome, 'PASS', JSON.stringify(report.reasons));
+    assert.ok(existsSync(marker));
+    assert.ok(calls.some(({ argv }) => argv.includes('patch-id')));
+    for (const { argv } of calls) {
+      for (const setting of ['core.fsmonitor=false', 'core.untrackedCache=false', 'core.ignoreStat=false',
+        'core.trustctime=true', 'core.checkStat=default']) {
+        assert.ok(argv.some((arg, i) => arg === '-c' && argv[i + 1] === setting), JSON.stringify(argv));
+      }
+      assert.ok(!argv.includes('read-tree'));
+    }
+    const fresh = afterCheck => calls.filter(call => call.afterCheck === afterCheck && call.index);
+    const [seed, status] = fresh(true);
+    assert.equal(fresh(true).length, 2);
+    assert.ok(seed.argv.includes('update-index') && seed.argv.includes('--index-info') && seed.argv.includes('-z'));
+    assert.deepEqual(seed.input, listing);
+    assert.ok(status.argv.includes('status') && status.argv.includes('--porcelain=v1'));
+    assert.equal(status.index, seed.index);
+    assert.ok(fresh(false).length && fresh(false).every(call => call.index !== status.index));
+  } finally {
+    for (const mock of mocks) mock.mock.restore();
+    syncBuiltinESMExports();
   }
-  assert.ok(calls.some(argv => argv.includes('read-tree') && argv.includes(r.candidate)));
 });
 
 test('Git directory discovery rejects unsupported or malformed absolute-path output', ctx => {
@@ -415,7 +442,7 @@ test('candidate guard classifies pre-existing hidden index entries as invalid', 
   r.git('update-index', '--skip-worktree', 'guide.md');
   const report = await run(r);
   assert.equal(report.outcome, 'BLOCKED');
-  assert.equal(report.checks.length, 0);
+  assert.deepEqual(report.checks.map(({ id, status }) => [id, status]), [['lint', 'NOT_RUN']]);
   const stateReasons = report.reasons.filter(reason => /skip-worktree/.test(reason.detail));
   assert.deepEqual(stateReasons.map(reason => reason.code), ['INVALID_CANDIDATE']);
 });
