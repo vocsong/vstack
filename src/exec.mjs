@@ -1,22 +1,31 @@
 import { accessSync, constants, statSync } from 'node:fs';
-import { delimiter, extname, isAbsolute, join, parse } from 'node:path';
+import { delimiter, dirname, extname, isAbsolute, join, parse, resolve } from 'node:path';
 import { workspacePath } from './workspace-path.mjs';
 
 const windows = process.platform === 'win32';
 const absolute = path => isAbsolute(path) && (!windows || parse(path).root.length > 1);
 const lookupPath = { allowMissing: false, includeLexical: true };
 
+function hasWorkspacePrefix(cwd, dir) {
+  for (let prefix = resolve(dir); ; prefix = dirname(prefix)) {
+    if (workspacePath(cwd, prefix, lookupPath).inside) return true;
+    if (prefix === dirname(prefix)) return false;
+  }
+}
+
 /** Resolve a bare executable without letting the child search its working directory. */
-export function resolveExecutable(command, cwd, env = process.env) {
+export function resolveExecutable(command, cwd, env = process.env, { canonical = false } = {}) {
   if (windows ? /[/\\:]/.test(command) : command.includes('/')) return command;
   if (!command || command === '.' || command === '..') throw new Error('Invalid executable name');
   const get = key => windows ? env[Object.keys(env).sort().find(k => k.toUpperCase() === key)] : env[key];
   const extensions = windows && !extname(command)
     ? (get('PATHEXT') || '.COM;.EXE;.BAT;.CMD').split(';').filter(ext => /^\.[a-z0-9]+$/i.test(ext)) : [''];
-  for (const dir of (get('PATH') ?? '').split(delimiter)) {
+  for (const entry of (get('PATH') ?? '').split(delimiter)) {
+    const dir = windows ? entry.replace(/^"(.*)"$/, '$1') : entry;
     if (!absolute(dir)) continue;
     try {
-      if (workspacePath(cwd, dir, lookupPath).inside) continue;
+      // The entry may link out through a non-canonical spelling of the workspace.
+      if (hasWorkspacePrefix(cwd, dir)) continue;
     } catch { continue; }
     for (const ext of extensions) {
       try {
@@ -25,7 +34,7 @@ export function resolveExecutable(command, cwd, env = process.env) {
         if (inside || !statSync(actual).isFile()) continue;
         if (!windows) accessSync(actual, constants.X_OK);
         // Preserve the invoked name for tools that dispatch on argv[0].
-        return file;
+        return canonical ? actual : file;
       } catch { /* missing or inaccessible; keep searching PATH */ }
     }
   }
