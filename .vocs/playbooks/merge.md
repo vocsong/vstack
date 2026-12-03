@@ -1,6 +1,7 @@
-# Merge — AEVF
+# Merge — vstack
 
-- Base branch: `main`. Slice and feature branches: `aevf/<slug>`.
+- Repo: `vocsong/vstack`. Base branch: `main`. Slice and feature branches: `vstack/<slug>`
+  (the v0.2 run's slices use `aevf/<slug>`).
 - Commit subjects: short imperative sentence (`Add JUnit report ingestion`), no type prefix, no AI
   attribution trailers.
 - PR body: Task, Done, Files, Verification, PR, Notes — bullets, exact commands and results.

@@ -1,4 +1,4 @@
-# Standards — AEVF
+# Standards — vstack
 
 - Zero runtime dependencies. Node.js 22+. Plain `.mjs` ES modules with JSDoc types; no build step.
 - Fail closed: missing, malformed, skipped or unverifiable evidence never passes.

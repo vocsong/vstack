@@ -1,4 +1,4 @@
-# AEVF v0.2 — combined verification engine
+# vstack v0.2 — AEVF combined verification engine
 
 Status: signed off · 2026-12-03
 
@@ -13,9 +13,11 @@ its own scripts.
 
 1. AEVF is the upstream engine. It absorbs planning, evidence records, replay and readiness as
    tool-agnostic modules; Vocs Code later vendors AEVF and deletes its copies.
-2. Two policy sources. Default: `.aevf/policy.json` read from the **base commit**
+2. Two policy sources. Default: `.vstack/policy.json` read from the **base commit**
    (`git show <base>:<path>`). Strict: `--policy FILE --policy-sha256 HASH`, a pinned file outside the
    checkout. In both, the candidate's policy edits are reported as `proposals` and never applied.
+   "Policy edits" means a difference between the base and candidate copies of the repo policy path
+   (default `.vstack/policy.json`), whichever mode supplied the applied policy.
 3. An **agent review** from a model family different from the implementer's satisfies independent
    review at V2 and V3 when signed by an allowlisted `agent-controller` key and bound to the
    candidate and patch ID. V4 requires signed human `reviewer` and `approver` attestations from
@@ -32,6 +34,11 @@ its own scripts.
    runs) is a separate v0.3 spec built on this core. To keep its contract stable, every policy rule
    and check accepts optional `description` and `rationale` strings (≤ 2000 chars), carried into
    the plan and report unchanged.
+8. The product is **vstack** (Vocs stack), repo `vocsong/vstack`. AEVF is the framework and
+   specification it implements. Identifiers: CLI `vstack` (`bin/vstack.mjs`), npm package `vstack`,
+   repo config `.vstack/`, signature domain `vstack-attestation-v2`. Docs and schema titles use
+   "AEVF policy", "AEVF report" etc. for framework concepts. v0.3 makes vstack ship the full v*
+   playbook suite, which Vocs Code then adopts.
 
 Defaults (object to any):
 - Zero runtime dependencies; Node 22+; plain `.mjs` with JSDoc. JSON only (no YAML).
@@ -112,7 +119,7 @@ Task v2 (`schemas/task.schema.json`):
 ```
 
 Attestation envelope (`schemas/attestation.schema.json`); signature is Ed25519 over the UTF-8
-bytes of `"aevf-attestation-v2\n" + canonicalJSON(payload)` (sorted keys, no whitespace):
+bytes of `"vstack-attestation-v2\n" + canonicalJSON(payload)` (sorted keys, no whitespace):
 
 ```json
 { "version": 2, "keyId": "alice", "signature": "<base64>",
@@ -124,7 +131,7 @@ Type fields: `review` {role}; `agent-review` {reviewer:{harness, model, family},
 `evidence` {check, status: PASS|FAIL, inputsSha256, definitionSha256, counts?, ref};
 `waiver` {check, reason}; `approval` {role, rule}.
 
-Report v2 (`schemas/report.schema.json`): `schemaVersion: 2`, `aevf` version, `binding`,
+Report v2 (`schemas/report.schema.json`): `schemaVersion: 2`, `vstack` version, `binding`,
 `policySource` {mode, path, blob?}, `runtime` {node, platform, arch, git}, `startedAt`,
 `finishedAt`, `level`, `paths`, `plan` {checks, rules, approvals, reviews}, `proposals`,
 `checks[]` (CheckResult), `criteria[]` {id, checks, status}, `attestations[]` {type, keyId, accepted,
@@ -146,7 +153,8 @@ stdout/stderr; full output goes to `--logs DIR` (outside the workspace) when giv
 | `src/fingerprint.mjs` | `fingerprintCheck(check, {cwd, candidate, runtime}) → {definitionSha256, inputsSha256}` | S2 |
 | `src/attest.mjs` | `signAttestation`, `verifyAttestations(list, {policy, task, binding, plan}) → {accepted, reasons}`, `signReport`, `verifyReport` | S3 |
 | `src/carry.mjs` | `carryForward(reports, check, fp, policy) → CheckResult \| null` | S3 |
-| `src/gate.mjs` | `decide({plan, results, attestations, reasons}) → {outcome, reasons, criteria}` | S3 |
+| `src/plan.mjs` | `plan({policy, task, paths, available, candidatePolicy}) → {level, checks, rules, approvals, reviews, criteria: [{id, checks}], proposals, violations, errors}` | S1 |
+| `src/gate.mjs` | `decide({plan, results, attestations, reasons}) → {outcome, reasons, criteria}`; criterion statuses come from `plan.criteria` | S3 |
 | `src/inventory.mjs` | `compareInventory(check, ctx, result) → Promise<reasons[]>` | S4 |
 | `src/replay.mjs` | `replay(opts) → Promise<{result: "CONFIRMED"\|"INCONCLUSIVE", …}>` | S4 |
 | `src/verify.mjs`, `src/plan.mjs`, `src/policy.mjs`, `src/task.mjs`, `src/glob.mjs`, `src/git.mjs`, `src/exit.mjs`, `src/catalog.mjs` | pipeline, planner, validation | S1 (changes later go through the lead) |
@@ -155,7 +163,7 @@ stdout/stderr; full output goes to `--logs DIR` (outside the workspace) when giv
 
 | ID | Starting state | Expected outcome | Owner |
 | --- | --- | --- | --- |
-| AC-01 | Base-mode policy; candidate edits `.aevf/policy.json` to drop a required check | Plan still requires it; `proposals` lists the edit | S1 |
+| AC-01 | Base-mode policy; candidate edits `.vstack/policy.json` to drop a required check | Plan still requires it; `proposals` lists the edit | S1 |
 | AC-02 | Pinned mode, wrong `--policy-sha256` | Exit 2, digest reason | S1 |
 | AC-03 | Rule `src/auth/**` → V3 + `sec`; fallback V1 | Auth path plans V3 with `sec`; other paths get fallback; never below task level | S1 |
 | AC-04 | Candidate touches an out-of-scope path and a protected path | Exit 4; both paths listed | S1 |
@@ -169,14 +177,14 @@ stdout/stderr; full output goes to `--logs DIR` (outside the workspace) when giv
 | AC-12 | `attested` check; evidence from allowed role / wrong role / stale binding | Only the allowed, current one satisfies it | S3 |
 | AC-13 | Waiver on waivable and on non-waivable check | First → PASS_WITH_EXCEPTIONS exit 6, status WAIVED; second rejected | S3 |
 | AC-14 | Signed prior report; inputs unchanged / one input changed / unsigned | Carried / re-run (or STALE in gate) / ignored with reason | S3 |
-| AC-15 | `aevf gate` with attestations and carried reports only | PASS when complete, else BLOCKED listing NOT_RUN checks | S3 |
+| AC-15 | `vstack gate` with attestations and carried reports only | PASS when complete, else BLOCKED listing NOT_RUN checks | S3 |
 | AC-16 | New regression test failing on base, passing on candidate; base fails at import | CONFIRMED; import failure → INCONCLUSIVE; linked dir target survives cleanup | S4 |
 | AC-17 | `inventory: "baseline"`; candidate deletes / skips a passing test | FAIL with test names unless task `testChanges` authorizes | S4 |
-| AC-18 | Real Vocs Code commit pair, ported policy, Vitest JUnit check, Windows | `aevf verify` PASS with tests > 0; plan matches the ported rules | S5 (integrated acceptance) |
+| AC-18 | Real Vocs Code commit pair, ported policy, Vitest JUnit check, Windows | `vstack verify` PASS with tests > 0; plan matches the ported rules | S5 (integrated acceptance) |
 
 ## Test seams
 
-- Planner and validation (AC-01–05): `plan()` and `aevf plan` against throwaway Git repos built in
+- Planner and validation (AC-01–05): `plan()` and `vstack plan` against throwaway Git repos built in
   the test (existing `test/core.test.mjs` pattern). Misses real-repo path volume.
 - Report parsing (AC-06): parser unit tests on **committed fixtures generated from the real tools**
   (Vitest from `G:\Vocs-Code\node_modules`, Playwright, pytest if available) — never hand-written
@@ -203,11 +211,11 @@ stdout/stderr; full output goes to `--logs DIR` (outside the workspace) when giv
 
 | id | slice | depends on | owns | acceptance | layers |
 | --- | --- | --- | --- | --- | --- |
-| S1 | Foundation: module split, policy/task v2 + schemas, globs, both policy sources, planner with proposals, all-reasons validation, exit table, catalogue, `aevf plan`, verify pipeline with v0.1-equivalent stubs | — | `src/{verify,plan,policy,task,glob,git,exit,catalog}.mjs`, initial versions of every module in the contract table, `bin/aevf.mjs`, `schemas/{policy,task}.schema.json`, `standards/controls.json`, `src/commands/{plan,verify}.mjs` plus stub `src/commands/{attest,gate,replay}.mjs`, `test/{plan,policy,glob,verify}.test.mjs`, `package.json`, `scripts/check-syntax.mjs`, minimal v2 updates to `examples/**` so the demo stays green (removes `src/core.mjs` and `test/core.test.mjs`) | AC-01–05; v0.1 behaviours still covered | L0 L1 L2 |
+| S1 | Foundation: module split, policy/task v2 + schemas, globs, both policy sources, planner with proposals, all-reasons validation, exit table, catalogue, `vstack plan`, verify pipeline with v0.1-equivalent stubs | — | `src/{verify,plan,policy,task,glob,git,exit,catalog}.mjs`, initial versions of every module in the contract table, `bin/vstack.mjs` (replaces `bin/aevf.mjs`), `schemas/{policy,task}.schema.json`, `standards/controls.json`, `src/commands/{plan,verify}.mjs` plus stub `src/commands/{attest,gate,replay}.mjs`, `test/{plan,policy,glob,verify}.test.mjs`, `package.json`, `scripts/check-syntax.mjs`, minimal v2 updates to `examples/**` so the demo stays green (removes `src/core.mjs` and `test/core.test.mjs`) | AC-01–05; v0.1 behaviours still covered | L0 L1 L2 |
 | S2 | Runner and report ingestion: multi-kind, `{report}`, TAP/JUnit/JSON, Windows argv, diagnostics/logs, fingerprints | S1 | `src/runner.mjs`, `src/reports/**`, `src/fingerprint.mjs`, `test/{runner,reports,fingerprint}.test.mjs`, `test/fixtures/reports/**` | AC-06–09 | L0 L1 L2 |
-| S3 | Attestations, waivers, agent review, signed reports, carry-forward, gate, `aevf attest`, `aevf gate` | S1 | `src/{attest,carry,gate}.mjs`, `src/commands/{attest,gate}.mjs`, `schemas/{attestation,report}.schema.json`, `test/{attest,carry,gate}.test.mjs` | AC-10–15 | L0 L1 L2 |
-| S4 | Red-green replay and baseline test inventory, `aevf replay` | S2 | `src/{replay,inventory}.mjs`, `src/commands/replay.mjs`, `test/{replay,inventory}.test.mjs` | AC-16–17 | L0 L1 L2 |
-| S5 | Docs, baseline preset, examples, demo, skill, spec deviations, Vocs Code integration guide, integrated acceptance | S2 S3 S4 | `README.md`, `docs/{operator-guide,spec-deviations,vocs-code-integration}.md`, `policies/baseline.json`, `examples/**` (full rewrite), `skills/aevf/SKILL.md`, `.github/workflows/ci.yml` | AC-18 | L0 L1 L2 |
+| S3 | Attestations, waivers, agent review, signed reports, carry-forward, gate, `vstack attest`, `vstack gate` | S1 | `src/{attest,carry,gate}.mjs`, `src/commands/{attest,gate}.mjs`, `schemas/{attestation,report}.schema.json`, `test/{attest,carry,gate}.test.mjs` | AC-10–15 | L0 L1 L2 |
+| S4 | Red-green replay and baseline test inventory, `vstack replay` | S2 | `src/{replay,inventory}.mjs`, `src/commands/replay.mjs`, `test/{replay,inventory}.test.mjs` | AC-16–17 | L0 L1 L2 |
+| S5 | Docs, baseline preset, examples, demo, skill, spec deviations, Vocs Code integration guide, integrated acceptance | S2 S3 S4 | `README.md`, `docs/{operator-guide,spec-deviations,vocs-code-integration}.md`, `policies/baseline.json`, `examples/**` (full rewrite), `skills/vstack/SKILL.md` (replaces `skills/aevf/`), `.github/workflows/ci.yml` | AC-18 | L0 L1 L2 |
 
 Ready first: S1. Then in parallel: S2, S3. Then S4 (after S2). Last: S5.
 

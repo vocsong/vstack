@@ -1,4 +1,4 @@
-# Feature map — AEVF
+# Feature map — vstack
 
 | Change | Paths | Layers | Commands |
 | --- | --- | --- | --- |
