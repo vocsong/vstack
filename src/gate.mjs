@@ -10,7 +10,8 @@ const reasonOutcomes = {
 // Rejected inputs cannot satisfy a requirement. They don't defeat other current,
 // trusted evidence for that requirement (including a fresh execution after stale carry).
 const evidenceStaleCodes = new Set(['INVALID_ATTESTATION', 'STALE_ATTESTATION']);
-const advisory = new Set([...evidenceStaleCodes, 'NOT_EVALUATED', 'EVIDENCE_COUNTS', 'UNSIGNED_REPORT', 'CARRY_STALE', 'CARRY_NOT_USABLE']);
+export const advisoryReasonCodes = new Set([...evidenceStaleCodes, 'NOT_EVALUATED', 'EVIDENCE_COUNTS',
+  'UNSIGNED_REPORT', 'CARRY_STALE', 'CARRY_NOT_USABLE', 'LOG_WRITE_ERROR']);
 const criterionOrder = ['FAIL', 'ERROR', 'STALE', 'BLOCKED', 'NOT_RUN', 'WAIVED', 'PASS'];
 const statusCodes = new Map(Object.entries({ FAIL: 'CHECK_FAILED', ERROR: 'CHECK_ERROR', STALE: 'CHECK_STALE',
   WAIVED: 'CHECK_WAIVED', NOT_RUN: 'CHECK_NOT_RUN', BLOCKED: 'CHECK_BLOCKED' }));
@@ -31,6 +32,9 @@ export function decide({ plan, results, attestations, reasons }) {
       status = 'FAIL';
     }
     statuses.set(check.id, status);
+    if (result?.log?.error) {
+      all.push({ code: 'LOG_WRITE_ERROR', check: check.id, detail: `${check.id}: could not write check log` });
+    }
     if (status === 'PASS') continue;
     const code = status === 'BLOCKED' && result?.reason === 'NOT_IMPLEMENTED' ? 'NOT_IMPLEMENTED' : statusCodes.get(status);
     const detail = `${check.id}: ${status}${result?.reason ? ` (${result.reason})` : ''}`;
@@ -58,7 +62,7 @@ export function decide({ plan, results, attestations, reasons }) {
     const status = criterionOrder.find(status => members.includes(status)) ?? 'NOT_RUN';
     return { id, checks, status };
   });
-  const outcomes = all.filter(reason => !advisory.has(reason.code))
+  const outcomes = all.filter(reason => !advisoryReasonCodes.has(reason.code))
     .map(reason => Object.hasOwn(reasonOutcomes, reason.code) ? reasonOutcomes[reason.code] : 'BLOCKED');
   if (plan.violations.length) outcomes.push('POLICY_VIOLATION');
   const outcome = outcomeFor(outcomes);

@@ -141,8 +141,16 @@
           "properties": { "tail": { "type": "string", "maxLength": 4096 } }
         },
         "log": {
-          "type": "object", "additionalProperties": false, "required": ["path", "sha256"],
-          "properties": { "path": { "type": "string" }, "sha256": { "$ref": "#/$defs/sha256" } }
+          "anyOf": [
+            {
+              "type": "object", "additionalProperties": false, "required": ["path", "sha256"],
+              "properties": { "path": { "type": "string" }, "sha256": { "$ref": "#/$defs/sha256" } }
+            },
+            {
+              "type": "object", "additionalProperties": false, "required": ["error"],
+              "properties": { "error": { "type": "string" } }
+            }
+          ]
         }
       }
     },

@@ -1,34 +1,40 @@
 import { verifyReport } from './attest.mjs';
+import { advisoryReasonCodes } from './gate.mjs';
 
 const commitId = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 
-/** Prefer usable evidence over diagnostics, regardless of the order of carry files. */
+/** Select one result, retaining a carryReasons entry for each rejected report covering the check. */
 export function carryForward(reports, check, fp, { policy }) {
-  const identity = { id: check.id, kinds: check.kinds, source: 'run', ...fp };
-  let stale, unsigned, nonPassing;
-  for (const report of reports) {
+  const identity = { id: check.id, kinds: check.kinds, source: check.source, ...fp };
+  const carryReasons = [];
+  let usable;
+  for (const [index, report] of reports.entries()) {
     const matches = Array.isArray(report?.checks) ? report.checks.filter(result => result?.id === check.id) : [];
     if (!matches.length) continue;
-    if (!verifyReport(report, { policy }).ok) {
-      unsigned ??= { ...identity, status: 'NOT_RUN', reason: 'UNSIGNED_REPORT' };
+    const reject = (code, detail) => carryReasons.push({ code, check: check.id, detail: `carry[${index}]: ${detail}` });
+    const verified = verifyReport(report, { policy });
+    if (!verified.ok) {
+      reject('UNSIGNED_REPORT', verified.reasons[0].detail);
       continue;
     }
+    // A trusted report isn't evidence for a check that needs a fresh attestation.
+    if (check.source !== 'run' || check.requiresAttestation) continue;
     const candidate = report.binding?.candidate;
-    if (matches.length !== 1 || typeof candidate !== 'string' || !commitId.test(candidate) ||
-        (Array.isArray(report.reasons) && report.reasons.some(reason => reason?.check === check.id))) {
-      nonPassing ??= { ...identity, status: 'NOT_RUN', reason: 'CARRY_NOT_USABLE' };
-      continue;
-    }
     const [result] = matches;
-    if (check.source !== 'run' || check.requiresAttestation || result.source !== 'run' || result.status !== 'PASS') {
-      nonPassing ??= { ...identity, status: 'NOT_RUN', reason: 'CARRY_NOT_USABLE' };
+    const blocked = Array.isArray(report.reasons) && report.reasons.some(reason =>
+      reason?.check === check.id && !advisoryReasonCodes.has(reason.code));
+    if (matches.length !== 1 || typeof candidate !== 'string' || !commitId.test(candidate) || blocked ||
+        result.source !== 'run' || result.status !== 'PASS') {
+      reject('CARRY_NOT_USABLE', 'report does not contain a usable run PASS');
       continue;
     }
     if (result.definitionSha256 !== fp.definitionSha256 || result.inputsSha256 !== fp.inputsSha256) {
-      stale ??= { ...identity, status: 'STALE', reason: 'CARRY_STALE' };
+      reject('CARRY_STALE', 'check fingerprint differs from the current one');
     } else {
-      return { ...result, source: 'carried', carriedFrom: candidate };
+      usable ??= { ...result, source: 'carried', carriedFrom: candidate };
     }
   }
-  return stale ?? unsigned ?? nonPassing ?? null;
+  if (usable) return { ...usable, carryReasons };
+  const reason = ['CARRY_STALE', 'UNSIGNED_REPORT', 'CARRY_NOT_USABLE'].find(code => carryReasons.some(r => r.code === code));
+  return reason ? { ...identity, status: reason === 'CARRY_STALE' ? 'STALE' : 'NOT_RUN', reason, carryReasons } : null;
 }

@@ -108,6 +108,24 @@ test('check reasons retain runner detail such as the unsupported shim path', asy
   assertShape(failed, schema.properties.checks.items, schema);
 });
 
+test('a log write error is reported without replacing the check outcome', () => {
+  const plan = { checks: [runCheck], violations: [], errors: [], rules: [], reviews: [], criteria: [] };
+  for (const [status, exitCode] of [['FAIL', 1], ['ERROR', 5], ['PASS', 0]]) {
+    const result = { id: 'run', status, log: { error: 'LOG_WRITE_ERROR' } };
+    const decision = decide({ plan, results: [result], attestations: [], reasons: [] });
+    assert.equal(decision.exitCode, exitCode);
+    assert.ok(decision.reasons.some(r => r.code === 'LOG_WRITE_ERROR' && r.check === 'run'));
+  }
+});
+
+test('report schema accepts both successful and failed check log shapes', async () => {
+  const { default: schema } = await import('../schemas/report.schema.json', { with: { type: 'json' } });
+  const check = { id: 'run', kinds: ['lint'], source: 'run', status: 'FAIL', definitionSha256: 'a'.repeat(64), inputsSha256: 'b'.repeat(64) };
+  for (const log of [{ path: 'check.log', sha256: 'c'.repeat(64) }, { error: 'LOG_WRITE_ERROR' }]) {
+    assertShape({ ...check, log }, schema.properties.checks.items, schema);
+  }
+});
+
 test('CLI gate passes using a carried result and CLI-signed evidence; otherwise does not run checks', async ctx => {
   const f = fixture(ctx, [runCheck, external]);
   const runner = f.key('ci', ['runner']);
@@ -183,24 +201,52 @@ test('mismatched runner identity blocks without signing; changed inputs are stal
   const stale = f.run('gate', '--carry', carried);
   assert.equal(stale.code, 3);
   assert.equal(stale.report.checks[0].status, 'STALE');
-  const rerun = f.run('verify', '--carry', carried);
+  const rerun = f.run('verify', '--carry', carried, '--runner-key', runner.file, '--runner-key-id', runner.id);
   assert.equal(rerun.code, 0, JSON.stringify(rerun.report.reasons));
+  assert.equal(rerun.report.checks[0].status, 'PASS');
   assert.equal(rerun.report.checks[0].source, 'run');
-  assert.ok(rerun.report.reasons.some(r => r.code === 'CARRY_STALE'));
+  assert.ok(rerun.report.reasons.some(r => r.code === 'CARRY_STALE' && r.check === 'run'));
+  assert.equal(verifyReport(rerun.report, { policy: f.policy }).ok, true);
+  f.advance('other.txt', 'another unrelated change\n');
+  const chained = f.run('gate', '--carry', f.save('rerun.json', rerun.report));
+  assert.equal(chained.code, 0, JSON.stringify(chained.report.reasons));
+  assert.equal(chained.report.checks[0].source, 'carried');
+  assert.equal(chained.report.checks[0].carriedFrom, rerun.report.binding.candidate);
+});
+
+test('gate keeps every rejected carry reason, with or without a usable report', ctx => {
+  const f = fixture(ctx, [runCheck]);
+  const runner = f.key('runner', ['runner']);
+  const verify = () => f.run('verify', '--runner-key', runner.file, '--runner-key-id', runner.id);
+  const good = verify();
+  assert.equal(good.code, 0);
+  const carried = f.save('older.json', good.report);
+  f.advance('input.txt', 'changed\n');
   const { signature, ...unsigned } = good.report;
   const unsignedFile = f.save('unsigned.json', unsigned);
   const ignored = f.run('gate', '--carry', unsignedFile);
   assert.equal(ignored.code, 2);
   assert.ok(ignored.report.reasons.some(r => r.code === 'UNSIGNED_REPORT' && r.check === 'run'));
-  const current = f.run('verify', '--runner-key', runner.file, '--runner-key-id', runner.id);
-  const mixed = f.run('gate', '--carry', f.save('current.json', current.report), '--carry', unsignedFile, '--carry', carried);
+  const current = verify();
+  assert.equal(current.code, 0);
+  const tampered = f.save('tampered.json', { ...current.report, outcome: 'FAIL' });
+  const unusable = f.save('unusable.json', runner.signRun({ ...current.report,
+    checks: [{ ...current.report.checks[0], status: 'FAIL' }] }));
+  const rejectedFiles = ['--carry', unsignedFile, '--carry', carried, '--carry', tampered, '--carry', unusable];
+  const expected = ['CARRY_NOT_USABLE', 'CARRY_STALE', 'UNSIGNED_REPORT', 'UNSIGNED_REPORT'];
+  const carryReasons = ({ report }) => report.reasons.filter(r => r.check === 'run' &&
+    (r.code.startsWith('CARRY_') || r.code === 'UNSIGNED_REPORT')).map(r => r.code).sort();
+  const mixed = f.run('gate', '--carry', f.save('current.json', current.report), ...rejectedFiles);
   assert.equal(mixed.code, 0);
   assert.equal(mixed.report.checks[0].status, 'PASS');
-  const carryReasons = ({ report }) => report.reasons.filter(r => r.code.startsWith('CARRY_') || r.code === 'UNSIGNED_REPORT').map(r => r.code);
-  assert.deepEqual(carryReasons(mixed), [], 'usable carry takes precedence over both rejected reports');
-  const rejected = f.run('gate', '--carry', unsignedFile, '--carry', carried);
+  assert.equal(mixed.report.checks[0].source, 'carried');
+  assert.deepEqual(carryReasons(mixed), expected, 'usable carry wins without hiding rejected reports');
+  assert.equal(Object.hasOwn(mixed.report.checks[0], 'carryReasons'), false);
+  const rejected = f.run('gate', ...rejectedFiles);
   assert.equal(rejected.code, 3);
-  assert.deepEqual(carryReasons(rejected), ['CARRY_STALE'], 'stale takes precedence over unsigned');
+  assert.equal(rejected.report.checks[0].status, 'STALE');
+  assert.deepEqual(carryReasons(rejected), expected, 'stale wins without hiding the other rejections');
+  assert.equal(Object.hasOwn(rejected.report.checks[0], 'carryReasons'), false);
 });
 
 test('gate cannot carry a PASS blocked by a per-check reason in its signed report', ctx => {
@@ -235,7 +281,8 @@ test('candidate A evidence in a signed report cannot satisfy attestation on cand
   assert.deepEqual(next.report.checks.map(c => c.inputsSha256), prior.report.checks.map(c => c.inputsSha256));
   assert.equal(next.code, 2);
   assert.ok(next.report.checks.every(c => c.status === 'NOT_RUN'));
-  assert.equal(next.report.reasons.filter(r => r.code === 'CARRY_NOT_USABLE').length, 2);
+  assert.deepEqual(next.report.checks.map(c => c.source), ['attested', 'run']);
+  assert.ok(!next.report.reasons.some(r => r.code === 'CARRY_NOT_USABLE'));
 });
 
 test('valid evidence on a check not evaluated after runner-key mismatch is advisory', ctx => {

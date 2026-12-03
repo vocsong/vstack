@@ -58,6 +58,33 @@ test('PASS test evidence needs nonzero counts, the minimum test count and no non
   assert.equal(verifyCounts(undefined).accepted.length, 1);
 });
 
+test('attested procedural checks without a test report can pass without counts', () => {
+  const { context, envelope } = fixture();
+  const check = context.plan.checks[0];
+  const { counts: _, ...withoutCounts } = evidence;
+  check.kinds = ['formal', 'release', 'fault', 'security', 'resilience'];
+  const result = verifyAttestations([envelope(withoutCounts)], context);
+  assert.deepEqual(result.reasons, []);
+  assert.equal(result.accepted.length, 1);
+});
+
+test('a declared test report format or test kind requires counts for PASS evidence', () => {
+  const { context, envelope } = fixture();
+  const check = context.plan.checks[0];
+  const { counts: _, ...withoutCounts } = evidence;
+  const signed = [envelope(withoutCounts)];
+  check.kinds = ['lint'];
+  for (const report of ['tap', 'junit', 'json']) {
+    check.report = report;
+    assert.equal(verifyAttestations(signed, context).reasons[0]?.code, 'EVIDENCE_COUNTS', report);
+  }
+  delete check.report;
+  for (const kind of ['unit', 'regression', 'integration', 'contract', 'negative']) {
+    check.kinds = [kind];
+    assert.equal(verifyAttestations(signed, context).reasons[0]?.code, 'EVIDENCE_COUNTS', kind);
+  }
+});
+
 test('the implementer cannot sign any attestation type, even with all allowed roles', () => {
   const { context, envelope, keyId } = fixture();
   const signed = [review, agent, evidence, waiver, approval].map(envelope);

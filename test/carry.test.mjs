@@ -35,7 +35,9 @@ test('carry only a current matching PASS; diagnose stale, unsigned and non-passi
   const carry = (reports, fingerprint = fp) => carryForward(reports, check, fingerprint, { policy });
   assert.equal(carry([]), null);
   assert.equal(carry([{ checks: [{ id: 'unrelated' }] }]), null);
-  assert.deepEqual(carry([report, signed]), { ...result, source: 'carried', carriedFrom: candidate });
+  const { carryReasons, ...reused } = carry([report, signed]);
+  assert.deepEqual(reused, { ...result, source: 'carried', carriedFrom: candidate });
+  assert.deepEqual(carryReasons.map(({ code, check }) => ({ code, check })), [{ code: 'UNSIGNED_REPORT', check: 'lint' }]);
   for (const name of ['inputsSha256', 'definitionSha256']) {
     const stale = carry([signed], { ...fp, [name]: 'f'.repeat(64) });
     assert.equal(stale.status, 'STALE');
@@ -50,5 +52,15 @@ test('carry only a current matching PASS; diagnose stale, unsigned and non-passi
     assert.equal(rejected.source, 'run');
   }
   const failed = signReport({ ...report, checks: [{ ...result, status: 'FAIL' }] }, { key: privateKey, keyId: 'ci' });
-  assert.deepEqual(carry([failed]), { ...check, ...fp, status: 'NOT_RUN', reason: 'CARRY_NOT_USABLE' });
+  const { carryReasons: failures, ...notRun } = carry([failed]);
+  assert.deepEqual(notRun, { ...check, ...fp, status: 'NOT_RUN', reason: 'CARRY_NOT_USABLE' });
+  assert.deepEqual(failures.map(r => r.code), ['CARRY_NOT_USABLE']);
+});
+
+test('a rejected carry preserves the current check source', () => {
+  const { policy } = fixture();
+  const rejected = carryForward([report], { ...check, source: 'attested' }, fp, { policy });
+  assert.equal(rejected.reason, 'UNSIGNED_REPORT');
+  assert.equal(rejected.status, 'NOT_RUN');
+  assert.equal(rejected.source, 'attested');
 });

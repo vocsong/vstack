@@ -39,6 +39,8 @@ export function signAttestation(payload, { key, keyId }) {
 }
 
 const levelNumber = level => ['V0', 'V1', 'V2', 'V3', 'V4'].indexOf(level);
+const testFormats = new Set(['tap', 'junit', 'json']);
+const testKinds = new Set(['unit', 'regression', 'integration', 'contract', 'negative']);
 
 /** Authenticate each envelope before using any of its claims. Fingerprints describe this run. */
 export function verifyAttestations(envelopes, { policy, task, binding, plan }) {
@@ -113,7 +115,8 @@ export function verifyAttestations(envelopes, { policy, task, binding, plan }) {
         continue;
       }
       const { counts } = payload;
-      if (payload.status === 'PASS' && check.kinds?.some(kind => !['build', 'lint', 'types'].includes(kind)) &&
+      const requiresCounts = testFormats.has(check.report) || check.kinds?.some(kind => testKinds.has(kind));
+      if (payload.status === 'PASS' && requiresCounts &&
           (!counts || counts.tests < Math.max(1, check.minTests ?? 1) || counts.pass !== counts.tests ||
            counts.fail !== 0 || counts.skipped !== 0 || counts.todo !== 0 || counts.cancelled !== 0)) {
         reject('PASS evidence must meet the minimum test count with every test passing', 'EVIDENCE_COUNTS', check.id);
