@@ -146,18 +146,20 @@ stdout/stderr; full output goes to `--logs DIR` (outside the workspace) when giv
 
 ## Module contracts (S1 creates all files; later slices replace bodies, not signatures)
 
-| Module | Export | Owner after S1 |
+Exact arguments and return shapes live **only** in "Hook signatures (binding)" below.
+
+| Module | Exports | Owner after S1 |
 | --- | --- | --- |
-| `src/runner.mjs` | `executeCheck(check, ctx) → Promise<CheckResult>`; ctx `{cwd, tmpDir, logsDir?, env}` | S2 |
-| `src/reports/{tap,junit,json}.mjs` | `parse(text) → {counts, inventory: [{name, status}]} \| null` | S2 |
-| `src/fingerprint.mjs` | `fingerprintCheck(check, {cwd, candidate, runtime}) → {definitionSha256, inputsSha256}` | S2 |
-| `src/attest.mjs` | `signAttestation`, `verifyAttestations(list, {policy, task, binding, plan}) → {accepted, reasons}`, `signReport`, `verifyReport` | S3 |
-| `src/carry.mjs` | `carryForward(reports, check, fp, policy) → CheckResult \| null` | S3 |
-| `src/plan.mjs` | `plan({policy, task, paths, available, candidatePolicy}) → {level, checks, rules, approvals, reviews, criteria: [{id, checks}], proposals, violations, errors}` | S1 |
-| `src/gate.mjs` | `decide({plan, results, attestations, reasons}) → {outcome, reasons, criteria}`; criterion statuses come from `plan.criteria` | S3 |
-| `src/inventory.mjs` | `compareInventory(check, ctx, result) → Promise<reasons[]>` | S4 |
-| `src/replay.mjs` | `replay(opts) → Promise<{result: "CONFIRMED"\|"INCONCLUSIVE", …}>` | S4 |
-| `src/verify.mjs`, `src/plan.mjs`, `src/policy.mjs`, `src/task.mjs`, `src/glob.mjs`, `src/git.mjs`, `src/exit.mjs`, `src/catalog.mjs` | pipeline, planner, validation | S1 (changes later go through the lead) |
+| `src/runner.mjs` | `executeCheck` | S2 |
+| `src/reports/{tap,junit,json}.mjs` | `parse` | S2 |
+| `src/fingerprint.mjs` | `fingerprintCheck` | S2 |
+| `src/attest.mjs` | `canonicalJSON`, `signAttestation`, `verifyAttestations`, `signReport`, `verifyReport` | S3 (`canonicalJSON` is real from S1) |
+| `src/carry.mjs` | `carryForward` | S3 |
+| `src/gate.mjs` | `decide` | S3 |
+| `src/inventory.mjs` | `compareInventory` | S4 |
+| `src/replay.mjs` | `replay` | S4 |
+| `src/plan.mjs` | `plan` | S1 |
+| `src/verify.mjs`, `src/policy.mjs`, `src/task.mjs`, `src/glob.mjs`, `src/git.mjs`, `src/exit.mjs`, `src/catalog.mjs` | pipeline, validation, helpers | S1 (changes later go through the lead) |
 
 ### Hook signatures (binding)
 
@@ -179,7 +181,9 @@ signReport(report, { key /* private */, keyId }) → report & { signature: { key
 verifyReport(report, { policy }) → { ok: boolean, keyId?, reasons: Reason[] }
 // carry.mjs — reports = parsed --carry files
 carryForward(reports, check, fp /* {definitionSha256, inputsSha256} */, { policy }) → CheckResult /* source "carried" */ | null
-// gate.mjs — attestations = verifyAttestations(...).accepted
+// plan.mjs
+plan({ policy, task, paths, available, candidatePolicy /* object|null */ }) → { level, checks, rules, approvals, reviews, criteria: [{ id, checks }], proposals, violations: Reason[], errors: Reason[] }
+// gate.mjs — attestations = verifyAttestations(...).accepted; criterion statuses come from plan.criteria
 decide({ plan, results /* CheckResult[] */, attestations, reasons /* Reason[] so far */ }) → { outcome, exitCode, reasons: Reason[], criteria: [{ id, checks, status }] }
 // inventory.mjs — runCheck executes a check in another directory and returns its CheckResult
 compareInventory(check, { cwd, base, candidate, task, tmpDir, logsDir, runCheck }, result) → Promise<Reason[]>
