@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AEVF report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "vstack", "binding", "policySource", "runtime", "startedAt", "finishedAt", "level", "paths", "plan", "proposals", "checks", "criteria", "attestations", "outcome", "reasons"],
+  "properties": {
+    "schemaVersion": { "const": 2 }, "vstack": { "type": "string" },
+    "binding": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/binding" }] },
+    "policySource": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/policySource" }] },
+    "runtime": {
+      "type": "object", "additionalProperties": false, "required": ["node", "platform", "arch", "git"],
+      "properties": { "node": { "type": "string" }, "platform": { "type": "string" }, "arch": { "type": "string" }, "git": { "$ref": "#/$defs/nullableString" } }
+    },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "finishedAt": { "type": "string", "format": "date-time" },
+    "level": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/level" }] },
+    "paths": { "$ref": "#/$defs/strings" },
+    "plan": { "$ref": "#/$defs/plan" },
+    "proposals": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/proposals" }] },
+    "checks": { "type": "array", "items": { "$ref": "#/$defs/result" } },
+    "criteria": {
+      "type": "array", "items": {
+        "type": "object", "additionalProperties": false, "required": ["id", "checks", "status"],
+        "properties": { "id": { "type": "string" }, "checks": { "$ref": "#/$defs/strings" }, "status": { "$ref": "#/$defs/status" } }
+      }
+    },
+    "attestations": {
+      "type": "array", "items": {
+        "type": "object", "additionalProperties": false, "required": ["type", "keyId", "accepted"],
+        "properties": { "type": { "$ref": "#/$defs/nullableString" }, "keyId": { "$ref": "#/$defs/nullableString" },
+          "accepted": { "type": "boolean" }, "reason": { "type": "string" } }
+      }
+    },
+    "outcome": { "enum": ["PASS", "PASS_WITH_EXCEPTIONS", "BLOCKED", "STALE", "FAIL", "ERROR", "POLICY_VIOLATION"] },
+    "reasons": {
+      "type": "array", "items": {
+        "type": "object", "additionalProperties": false, "required": ["code", "detail"],
+        "properties": { "code": { "type": "string" }, "detail": { "type": "string" }, "check": { "type": "string" } }
+      }
+    },
+    "signature": {
+      "type": "object", "additionalProperties": false, "required": ["keyId", "value"],
+      "properties": {
+        "keyId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$" },
+        "value": { "type": "string", "minLength": 88, "maxLength": 88, "pattern": "^[A-Za-z0-9+/]{85}[AQgw]==$" }
+      }
+    }
+  },
+  "$defs": {
+    "status": { "enum": ["PASS", "FAIL", "ERROR", "BLOCKED", "NOT_RUN", "WAIVED", "STALE"] },
+    "level": { "enum": ["V0", "V1", "V2", "V3", "V4"] },
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "nullableString": { "type": ["null", "string"] },
+    "count": { "type": "integer", "minimum": 0 },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "oid": { "type": "string", "pattern": "^[0-9a-f]{40}(?:[0-9a-f]{24})?$" },
+    "nullableHash": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/sha256" }] },
+    "binding": {
+      "type": "object", "additionalProperties": false, "required": ["base", "candidate", "patchId", "policySha256", "taskSha256"],
+      "properties": {
+        "base": { "$ref": "#/$defs/nullableString" }, "candidate": { "$ref": "#/$defs/nullableString" },
+        "patchId": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/oid" }] },
+        "policySha256": { "$ref": "#/$defs/nullableHash" }, "taskSha256": { "$ref": "#/$defs/nullableHash" }
+      }
+    },
+    "policySource": {
+      "type": "object", "additionalProperties": false, "required": ["mode", "path"],
+      "properties": { "mode": { "enum": ["pinned", "base"] }, "path": { "type": "string" }, "blob": { "$ref": "#/$defs/oid" } }
+    },
+    "plan": {
+      "type": "object", "additionalProperties": false, "required": ["checks", "rules", "approvals", "reviews"],
+      "properties": {
+        "checks": { "type": "array", "items": { "$ref": "#/$defs/plannedCheck" } },
+        "rules": { "type": "array", "items": { "$ref": "#/$defs/rule" } },
+        "approvals": { "$ref": "#/$defs/strings" },
+        "reviews": {
+          "type": "array", "items": {
+            "type": "object", "additionalProperties": false, "required": ["role", "agentAllowed"],
+            "properties": { "role": { "enum": ["reviewer", "approver"] }, "agentAllowed": { "type": "boolean" } }
+          }
+        }
+      }
+    },
+    "plannedCheck": {
+      "type": "object", "additionalProperties": false, "required": ["id", "kinds", "source", "level"],
+      "properties": {
+        "id": { "type": "string" }, "level": { "$ref": "#/$defs/level" }, "kinds": { "$ref": "#/$defs/strings" },
+        "source": { "enum": ["run", "attested"] }, "controls": { "$ref": "#/$defs/strings" }, "argv": { "$ref": "#/$defs/strings" },
+        "timeoutMs": { "type": "integer", "minimum": 1 }, "report": { "enum": ["exit", "tap", "junit", "json"] },
+        "minTests": { "$ref": "#/$defs/count" }, "inputs": { "$ref": "#/$defs/strings" }, "needs": { "$ref": "#/$defs/strings" },
+        "attestedBy": { "$ref": "#/$defs/strings" }, "procedure": { "type": "string" }, "waivable": { "type": "boolean" },
+        "inventory": { "enum": ["off", "baseline"] }, "requiresAttestation": { "const": true },
+        "description": { "type": "string", "maxLength": 2000 }, "rationale": { "type": "string", "maxLength": 2000 }
+      }
+    },
+    "rule": {
+      "type": "object", "additionalProperties": false, "required": ["id", "level", "require"],
+      "properties": {
+        "id": { "type": "string" }, "level": { "$ref": "#/$defs/level" }, "require": { "$ref": "#/$defs/strings" },
+        "approvals": { "$ref": "#/$defs/strings" }, "paths": { "$ref": "#/$defs/strings" },
+        "description": { "type": "string", "maxLength": 2000 }, "rationale": { "type": "string", "maxLength": 2000 }
+      }
+    },
+    "proposals": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "unavailable": { "type": "string" }, "rules": { "$ref": "#/$defs/idChanges" },
+        "checks": { "$ref": "#/$defs/idChanges" }, "keys": { "$ref": "#/$defs/idChanges" },
+        "protected": {
+          "type": "object", "additionalProperties": false, "required": ["added", "removed"],
+          "properties": { "added": { "$ref": "#/$defs/strings" }, "removed": { "$ref": "#/$defs/strings" } }
+        },
+        "fallback": { "$ref": "#/$defs/changed" }, "independence": { "$ref": "#/$defs/changed" }, "version": { "$ref": "#/$defs/changed" }
+      }
+    },
+    "idChanges": {
+      "type": "object", "additionalProperties": false, "required": ["added", "removed", "changed"],
+      "properties": { "added": { "$ref": "#/$defs/strings" }, "removed": { "$ref": "#/$defs/strings" }, "changed": { "$ref": "#/$defs/strings" } }
+    },
+    "changed": {
+      "type": "object", "additionalProperties": false, "required": ["changed", "before", "after"],
+      "properties": { "changed": { "const": true }, "before": {}, "after": {} }
+    },
+    "result": {
+      "type": "object", "additionalProperties": false, "required": ["id", "kinds", "source", "status", "definitionSha256", "inputsSha256"],
+      "properties": {
+        "id": { "type": "string" }, "kinds": { "$ref": "#/$defs/strings" }, "status": { "$ref": "#/$defs/status" },
+        "source": { "enum": ["run", "attested", "carried"] }, "carriedFrom": { "$ref": "#/$defs/oid" }, "reason": { "type": "string" },
+        "detail": { "type": "string" },
+        "exitCode": { "type": ["integer", "null"] }, "signal": { "$ref": "#/$defs/nullableString" }, "durationMs": { "type": "number", "minimum": 0 },
+        "counts": { "$ref": "#/$defs/counts" }, "inventorySha256": { "$ref": "#/$defs/sha256" },
+        "definitionSha256": { "$ref": "#/$defs/nullableHash" }, "inputsSha256": { "$ref": "#/$defs/nullableHash" },
+        "stdoutSha256": { "$ref": "#/$defs/sha256" }, "reportSha256": { "$ref": "#/$defs/sha256" },
+        "executable": {
+          "type": "object", "additionalProperties": false, "required": ["argv0", "resolved"],
+          "properties": { "argv0": { "type": "string" }, "resolved": { "type": "string" } }
+        },
+        "diagnostics": {
+          "type": "object", "additionalProperties": false, "required": ["tail"],
+          "properties": { "tail": { "type": "string", "maxLength": 4096 } }
+        },
+        "log": {
+          "anyOf": [
+            {
+              "type": "object", "additionalProperties": false, "required": ["path", "sha256"],
+              "properties": { "path": { "type": "string" }, "sha256": { "$ref": "#/$defs/sha256" } }
+            },
+            {
+              "type": "object", "additionalProperties": false, "required": ["error"],
+              "properties": { "error": { "type": "string" } }
+            }
+          ]
+        }
+      }
+    },
+    "counts": {
+      "type": "object", "additionalProperties": false, "required": ["tests", "pass", "fail", "skipped", "todo", "cancelled"],
+      "properties": {
+        "tests": { "$ref": "#/$defs/count" }, "pass": { "$ref": "#/$defs/count" }, "fail": { "$ref": "#/$defs/count" },
+        "skipped": { "$ref": "#/$defs/count" }, "todo": { "$ref": "#/$defs/count" }, "cancelled": { "$ref": "#/$defs/count" }
+      }
+    }
+  }
+}
