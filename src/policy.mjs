@@ -7,6 +7,7 @@ import { workspacePath } from './workspace-path.mjs';
 
 const maxBytes = 256 * 1024;
 export const repoPolicyPath = '.vstack/policy.json';
+export const ciLevels = Object.freeze([...schema.$defs.ci.enum]);
 
 /** Literal POSIX paths that also have unambiguous Windows filesystem semantics. */
 export function validateLiteralPath(value) {

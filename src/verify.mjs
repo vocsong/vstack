@@ -15,7 +15,8 @@ import { decide } from './gate.mjs';
 import { exitCodes, hookReason } from './exit.mjs';
 
 export const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
-const emptyPlan = () => ({ checks: [], rules: [], approvals: [], reviews: [], criteria: [], violations: [], errors: [] });
+const noHostedCi = () => ({ level: 'none', rules: [] });
+const emptyPlan = () => ({ checks: [], rules: [], approvals: [], reviews: [], criteria: [], violations: [], errors: [], hostedCi: noHostedCi() });
 
 function repoPolicyChange(cwd, base, candidate, path) {
   try {
@@ -98,7 +99,7 @@ export function blankReport() {
   return { schemaVersion: 2, vstack: version, binding: null, policySource: null,
     runtime: { node: process.version, platform: process.platform, arch: process.arch, git: null },
     startedAt: new Date().toISOString(), finishedAt: null, level: null, paths: [],
-    plan: { checks: [], rules: [], approvals: [], reviews: [] }, proposals: null,
+    plan: { checks: [], rules: [], approvals: [], reviews: [] }, proposals: null, hostedCi: noHostedCi(),
     checks: [], criteria: [], attestations: [], outcome: 'BLOCKED', reasons: [] };
 }
 
@@ -119,6 +120,7 @@ async function verify(options, cleanupGitHome) {
     report.paths = paths ?? [];
     report.policySource = policyInput?.source ?? null;
     report.level = p.level ?? null;
+    report.hostedCi = p.hostedCi;
     report.proposals = p.proposals ?? null;
     report.plan = { checks: p.checks, rules: p.rules, approvals: p.approvals, reviews: p.reviews };
     const runtime = report.runtime;

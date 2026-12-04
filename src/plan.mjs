@@ -1,5 +1,6 @@
 import { canonicalJSON } from './attest.mjs';
 import { matchGlob } from './glob.mjs';
+import { ciLevels } from './policy.mjs';
 
 const levels = ['V0', 'V1', 'V2', 'V3', 'V4'];
 const minimum = [[], ['build', 'lint', 'types', 'unit', 'regression'], ['integration', 'contract', 'negative'],
@@ -81,5 +82,7 @@ export function plan({ policy, task, paths, available, candidatePolicy }) {
   const approvals = [...new Set(rules.flatMap(rule => rule.approvals ?? []))];
   const reviews = risk >= 4 ? [{ role: 'reviewer', agentAllowed: false }, { role: 'approver', agentAllowed: false }] :
     risk >= 2 ? [{ role: 'reviewer', agentAllowed: risk <= levels.indexOf(policy.independence?.agentReviewMaxLevel ?? 'V3') }] : [];
-  return { level, checks, rules, approvals, reviews, criteria, proposals: proposalsFor(policy, candidatePolicy), violations, errors };
+  const ciLevel = ciLevels[Math.max(0, ...rules.map(rule => ciLevels.indexOf(rule.ci ?? 'none')))];
+  const hostedCi = { level: ciLevel, rules: rules.filter(rule => (rule.ci ?? 'none') === ciLevel).map(rule => rule.id) };
+  return { level, checks, rules, approvals, reviews, hostedCi, criteria, proposals: proposalsFor(policy, candidatePolicy), violations, errors };
 }

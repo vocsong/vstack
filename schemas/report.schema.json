@@ -3,7 +3,7 @@
   "title": "AEVF report",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schemaVersion", "vstack", "binding", "policySource", "runtime", "startedAt", "finishedAt", "level", "paths", "plan", "proposals", "checks", "criteria", "attestations", "outcome", "reasons"],
+  "required": ["schemaVersion", "vstack", "binding", "policySource", "runtime", "startedAt", "finishedAt", "level", "paths", "plan", "proposals", "hostedCi", "checks", "criteria", "attestations", "outcome", "reasons"],
   "properties": {
     "schemaVersion": { "const": 2 }, "vstack": { "type": "string" },
     "binding": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/binding" }] },
@@ -17,6 +17,10 @@
     "level": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/level" }] },
     "paths": { "$ref": "#/$defs/strings" },
     "plan": { "$ref": "#/$defs/plan" },
+    "hostedCi": {
+      "type": "object", "additionalProperties": false, "required": ["level", "rules"],
+      "properties": { "level": { "$ref": "#/$defs/ci" }, "rules": { "$ref": "#/$defs/strings", "uniqueItems": true } }
+    },
     "proposals": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/proposals" }] },
     "checks": { "type": "array", "items": { "$ref": "#/$defs/result" } },
     "criteria": {
@@ -50,6 +54,7 @@
   "$defs": {
     "status": { "enum": ["PASS", "FAIL", "ERROR", "BLOCKED", "NOT_RUN", "WAIVED", "STALE"] },
     "level": { "enum": ["V0", "V1", "V2", "V3", "V4"] },
+    "ci": { "enum": ["none", "suggested", "required"] },
     "strings": { "type": "array", "items": { "type": "string" } },
     "nullableString": { "type": ["null", "string"] },
     "count": { "type": "integer", "minimum": 0 },
@@ -98,7 +103,7 @@
       "type": "object", "additionalProperties": false, "required": ["id", "level", "require"],
       "properties": {
         "id": { "type": "string" }, "level": { "$ref": "#/$defs/level" }, "require": { "$ref": "#/$defs/strings" },
-        "approvals": { "$ref": "#/$defs/strings" }, "paths": { "$ref": "#/$defs/strings" },
+        "approvals": { "$ref": "#/$defs/strings" }, "paths": { "$ref": "#/$defs/strings" }, "ci": { "$ref": "#/$defs/ci" },
         "description": { "type": "string", "maxLength": 2000 }, "rationale": { "type": "string", "maxLength": 2000 }
       }
     },
