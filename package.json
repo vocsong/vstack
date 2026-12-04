@@ -5,6 +5,10 @@
   "license": "MIT",
   "files": ["bin", "src", "schemas", "standards", "policies", "skills", "docs", "examples", "LICENSE", "README.md"],
   "description": "Evidence gates for agentic engineering",
+  "keywords": ["pi-package"],
+  "pi": {
+    "skills": ["./skills"]
+  },
   "bin": {
     "vstack": "bin/vstack.mjs"
   },

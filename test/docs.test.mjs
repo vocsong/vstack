@@ -71,6 +71,15 @@ test('Claude marketplace points at the skills-only plugin in this repo', () => {
   }
 });
 
+test('Pi manifest exposes only the shared skills directory', () => {
+  const pkg = json('package.json');
+  assert.deepEqual(pkg.pi, { skills: ['./skills'] });
+  assert.ok(pkg.keywords.includes('pi-package'));
+  for (const dir of pkg.pi.skills) {
+    assert.ok(statSync(resolve(root, dir, 'vcore', 'SKILL.md')).isFile());
+  }
+});
+
 const literals = text => Array.from(text.matchAll(/'([\w-]+)'/g), ([, name]) => name);
 
 test('fenced CLI examples only use flags accepted by their command and type', () => {
