@@ -1,0 +1,163 @@
+{
+  "version": 2,
+  "protected": [],
+  "keys": [],
+  "rules": [
+    {
+      "id": "code-and-tooling",
+      "paths": [
+        "src/**",
+        "relay/src/**",
+        "scripts/**",
+        "tests/**/*.{ts,tsx,mjs}",
+        "resources/skills/vcore/scripts/**",
+        "resources/skills/vfeature/pi/**",
+        "{package,package-lock,npm-shrinkwrap}.json",
+        "tsconfig*",
+        "relay/tsconfig*",
+        "*vite*.config.*",
+        ".github/workflows/**",
+        ".oxlintrc.json"
+      ],
+      "level": "V1",
+      "require": [
+        "static.build",
+        "static.lint",
+        "static.typecheck"
+      ]
+    },
+    {
+      "id": "affected-offline",
+      "paths": [
+        "src/**",
+        "relay/src/**",
+        "relay/public/**",
+        "tests/**",
+        "resources/**",
+        "scripts/check-plan.*",
+        "scripts/check-policy.json",
+        "scripts/verify-evidence.*"
+      ],
+      "level": "V1",
+      "require": [
+        "offline.changed-tests"
+      ]
+    },
+    {
+      "id": "toolchain",
+      "paths": [
+        "{package,package-lock,npm-shrinkwrap}.json",
+        "vitest*.config.*",
+        "vite.config.*",
+        "electron.vite.config.*",
+        "tsconfig*",
+        "relay/tsconfig*",
+        "scripts/test-*.mjs"
+      ],
+      "level": "V2",
+      "require": [
+        "offline.full"
+      ]
+    }
+  ],
+  "fallback": {
+    "id": "fallback",
+    "level": "V1",
+    "require": []
+  },
+  "checks": [
+    {
+      "id": "static.build",
+      "kinds": [
+        "build"
+      ],
+      "level": "V1",
+      "source": "run",
+      "argv": [
+        "node",
+        "-e",
+        "0"
+      ],
+      "timeoutMs": 120000,
+      "report": "exit",
+      "description": "AC-18 planning placeholder; not production evidence."
+    },
+    {
+      "id": "static.lint",
+      "kinds": [
+        "lint"
+      ],
+      "level": "V1",
+      "source": "run",
+      "argv": [
+        "node",
+        "-e",
+        "0"
+      ],
+      "timeoutMs": 120000,
+      "report": "exit",
+      "description": "AC-18 planning placeholder; not production evidence."
+    },
+    {
+      "id": "static.typecheck",
+      "kinds": [
+        "types"
+      ],
+      "level": "V1",
+      "source": "run",
+      "argv": [
+        "node",
+        "-e",
+        "0"
+      ],
+      "timeoutMs": 120000,
+      "report": "exit",
+      "description": "AC-18 planning placeholder; not production evidence."
+    },
+    {
+      "id": "offline.changed-tests",
+      "kinds": [
+        "unit",
+        "regression"
+      ],
+      "level": "V1",
+      "source": "run",
+      "argv": [
+        "node",
+        "node_modules/vitest/vitest.mjs",
+        "run",
+        "tests/builder-activity.test.ts",
+        "--reporter=junit",
+        "--outputFile={report}",
+        "--configLoader",
+        "runner",
+        "--no-cache"
+      ],
+      "timeoutMs": 120000,
+      "report": "junit",
+      "minTests": 1
+    },
+    {
+      "id": "offline.full",
+      "kinds": [
+        "unit",
+        "regression"
+      ],
+      "level": "V2",
+      "source": "run",
+      "argv": [
+        "node",
+        "node_modules/vitest/vitest.mjs",
+        "run",
+        "--reporter=junit",
+        "--outputFile={report}",
+        "--configLoader",
+        "runner",
+        "--no-cache"
+      ],
+      "timeoutMs": 120000,
+      "report": "junit",
+      "minTests": 1
+    }
+  ]
+}

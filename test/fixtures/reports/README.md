@@ -19,8 +19,8 @@ is this directory; pass Windows-style absolute paths for both. Run each set of c
   ```
 
   ```sh
-  node G:/Vocs-Code/node_modules/vitest/vitest.mjs run --root "$scratch/$case" --reporter=junit --outputFile="$out/vitest/$case.xml"
-  node G:/Vocs-Code/node_modules/vitest/vitest.mjs run --root "$scratch/$case" --reporter=json --outputFile="$out/vitest/$case.json"
+  node "<vocs-code>/node_modules/vitest/vitest.mjs" run --root "$scratch/$case" --reporter=junit --outputFile="$out/vitest/$case.xml"
+  node "<vocs-code>/node_modules/vitest/vitest.mjs" run --root "$scratch/$case" --reporter=json --outputFile="$out/vitest/$case.json"
   ```
 
 - Node: `suite.test.cjs` uses `require('node:test')('works', () => {})`,

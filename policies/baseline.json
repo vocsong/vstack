@@ -1,0 +1,344 @@
+{
+  "version": 2,
+  "protected": [],
+  "rules": [
+    {
+      "id": "docs",
+      "paths": [
+        "docs/**/*.md",
+        "*.md"
+      ],
+      "level": "V0",
+      "require": [],
+      "description": "Non-executable prose",
+      "rationale": "Review documentation separately from behavior changes."
+    },
+    {
+      "id": "agent-instructions",
+      "paths": [
+        "AGENTS.md",
+        "**/AGENTS.md",
+        "CLAUDE.md",
+        "**/CLAUDE.md",
+        "CLAUDE.local.md",
+        "GEMINI.md",
+        ".claude/**",
+        "**/.claude/**",
+        ".cursor/**",
+        ".cursorrules",
+        ".windsurfrules",
+        ".clinerules",
+        ".pi/**",
+        ".codex/**",
+        ".github/copilot-instructions.md",
+        ".github/instructions/**",
+        ".github/prompts/**",
+        ".mcp.json",
+        "**/skills/**/SKILL.md",
+        ".vocs/**"
+      ],
+      "level": "V3",
+      "require": [],
+      "description": "Agent instructions and harness configuration",
+      "rationale": "Agents must not rewrite their own instructions without independent review and policy-owner approval.",
+      "approvals": [
+        "policy-owner"
+      ]
+    },
+    {
+      "id": "interfaces",
+      "paths": [
+        "**/{api,contracts,interfaces}/**"
+      ],
+      "level": "V2",
+      "require": [],
+      "description": "Public API and shared interfaces",
+      "rationale": "Consumers need compatibility and negative-case coverage."
+    },
+    {
+      "id": "delivery",
+      "paths": [
+        ".github/workflows/**",
+        ".github/actions/**",
+        ".github/CODEOWNERS",
+        ".gitlab-ci.yml",
+        ".circleci/**",
+        "Jenkinsfile",
+        "**/Dockerfile*",
+        "**/docker-compose*.{yml,yaml}",
+        "**/compose*.{yml,yaml}",
+        "{ci,deploy,deployment,infra}/**"
+      ],
+      "level": "V2",
+      "require": [],
+      "description": "CI and deployment configuration",
+      "rationale": "Changes to the delivery path can affect every consumer."
+    },
+    {
+      "id": "dependencies",
+      "paths": [
+        "**/{package,package-lock,npm-shrinkwrap,composer}.json",
+        "**/{yarn.lock,pnpm-lock.yaml,bun.lock,bun.lockb,pyproject.toml,requirements*.txt,poetry.lock,uv.lock,Cargo.toml,Cargo.lock,go.mod,go.sum,composer.lock,Gemfile,Gemfile.lock,pom.xml,build.gradle,build.gradle.kts,gradle.lockfile}"
+      ],
+      "level": "V2",
+      "require": [],
+      "description": "Dependency manifests and lockfiles",
+      "rationale": "Test integration with the resolved dependency set."
+    },
+    {
+      "id": "db-schema",
+      "paths": [
+        "**/{schema.sql,schema.prisma}"
+      ],
+      "level": "V2",
+      "require": [],
+      "description": "Database schemas",
+      "rationale": "Check data contracts and compatibility."
+    },
+    {
+      "id": "migrations",
+      "paths": [
+        "**/{migrations,migrate}/**"
+      ],
+      "level": "V3",
+      "require": [],
+      "description": "Database migrations",
+      "rationale": "Treat migrations as potentially destructive until reviewed."
+    },
+    {
+      "id": "auth",
+      "paths": [
+        "**/{auth,authentication,authorization,permission,permissions,credentials,crypto,tool-permissions}/**"
+      ],
+      "level": "V3",
+      "require": [],
+      "description": "Identity, credentials, cryptography and tool permissions",
+      "rationale": "Changes at a trust boundary need security proof."
+    },
+    {
+      "id": "concurrency",
+      "paths": [
+        "**/{concurrency,scheduler,locks}/**"
+      ],
+      "level": "V3",
+      "require": [],
+      "description": "Concurrent state",
+      "rationale": "Exercise races, failure and recovery."
+    },
+    {
+      "id": "verification-policy",
+      "paths": [
+        ".vstack/**"
+      ],
+      "level": "V3",
+      "require": [],
+      "description": "Verification policy and overlay",
+      "rationale": "An independent policy owner approves changes to the gate.",
+      "approvals": [
+        "policy-owner"
+      ]
+    },
+    {
+      "id": "critical",
+      "paths": [
+        "**/{sandbox,isolation,payments,safety-critical}/**"
+      ],
+      "level": "V4",
+      "require": [],
+      "description": "Sandbox, financial and safety boundaries",
+      "rationale": "Require formal, fault and release checks plus distinct human reviews."
+    }
+  ],
+  "fallback": {
+    "id": "default",
+    "level": "V1",
+    "require": [],
+    "description": "Unclassified paths",
+    "rationale": "Assume at least localized behavior risk until the owner classifies the path."
+  },
+  "keys": [],
+  "checks": [
+    {
+      "id": "placeholder.build",
+      "kinds": [
+        "build"
+      ],
+      "level": "V1",
+      "source": "attested",
+      "attestedBy": [
+        "runner"
+      ],
+      "procedure": "Build the affected deliverable from the pinned source.",
+      "description": "Placeholder for build evidence.",
+      "rationale": "Replace with a real check; this preset must not pass on a dummy command."
+    },
+    {
+      "id": "placeholder.lint",
+      "kinds": [
+        "lint"
+      ],
+      "level": "V1",
+      "source": "attested",
+      "attestedBy": [
+        "runner"
+      ],
+      "procedure": "Run the project lint rules on the affected surface.",
+      "description": "Placeholder for lint evidence.",
+      "rationale": "Replace with a real check; this preset must not pass on a dummy command."
+    },
+    {
+      "id": "placeholder.types",
+      "kinds": [
+        "types"
+      ],
+      "level": "V1",
+      "source": "attested",
+      "attestedBy": [
+        "runner"
+      ],
+      "procedure": "Check types or equivalent static contracts.",
+      "description": "Placeholder for types evidence.",
+      "rationale": "Replace with a real check; this preset must not pass on a dummy command."
+    },
+    {
+      "id": "placeholder.unit",
+      "kinds": [
+        "unit"
+      ],
+      "level": "V1",
+      "source": "attested",
+      "attestedBy": [
+        "runner"
+      ],
+      "procedure": "Run the unit suite covering the changed behavior.",
+      "description": "Placeholder for unit evidence.",
+      "rationale": "Replace with a real check; this preset must not pass on a dummy command."
+    },
+    {
+      "id": "placeholder.regression",
+      "kinds": [
+        "regression"
+      ],
+      "level": "V1",
+      "source": "attested",
+      "attestedBy": [
+        "runner"
+      ],
+      "procedure": "Run assertions that guard the behavior being changed.",
+      "description": "Placeholder for regression evidence.",
+      "rationale": "Replace with a real check; this preset must not pass on a dummy command."
+    },
+    {
+      "id": "placeholder.integration",
+      "kinds": [
+        "integration"
+      ],
+      "level": "V2",
+      "source": "attested",
+      "attestedBy": [
+        "runner"
+      ],
+      "procedure": "Run affected subsystem integration tests.",
+      "description": "Placeholder for integration evidence.",
+      "rationale": "Replace with a real check; this preset must not pass on a dummy command."
+    },
+    {
+      "id": "placeholder.contract",
+      "kinds": [
+        "contract"
+      ],
+      "level": "V2",
+      "source": "attested",
+      "attestedBy": [
+        "runner"
+      ],
+      "procedure": "Check boundary compatibility for consumers.",
+      "description": "Placeholder for contract evidence.",
+      "rationale": "Replace with a real check; this preset must not pass on a dummy command."
+    },
+    {
+      "id": "placeholder.negative",
+      "kinds": [
+        "negative"
+      ],
+      "level": "V2",
+      "source": "attested",
+      "attestedBy": [
+        "runner"
+      ],
+      "procedure": "Test invalid inputs and rejected operations.",
+      "description": "Placeholder for negative evidence.",
+      "rationale": "Replace with a real check; this preset must not pass on a dummy command."
+    },
+    {
+      "id": "placeholder.security",
+      "kinds": [
+        "security"
+      ],
+      "level": "V3",
+      "source": "attested",
+      "attestedBy": [
+        "runner"
+      ],
+      "procedure": "Verify effective security controls at the impacted boundary.",
+      "description": "Placeholder for security evidence.",
+      "rationale": "Replace with a real check; this preset must not pass on a dummy command."
+    },
+    {
+      "id": "placeholder.resilience",
+      "kinds": [
+        "resilience"
+      ],
+      "level": "V3",
+      "source": "attested",
+      "attestedBy": [
+        "runner"
+      ],
+      "procedure": "Exercise recovery and degraded behavior.",
+      "description": "Placeholder for resilience evidence.",
+      "rationale": "Replace with a real check; this preset must not pass on a dummy command."
+    },
+    {
+      "id": "placeholder.formal",
+      "kinds": [
+        "formal"
+      ],
+      "level": "V4",
+      "source": "attested",
+      "attestedBy": [
+        "runner"
+      ],
+      "procedure": "Recheck the project-specific invariants and record the proof.",
+      "description": "Placeholder for formal evidence.",
+      "rationale": "Replace with a real check; this preset must not pass on a dummy command."
+    },
+    {
+      "id": "placeholder.fault",
+      "kinds": [
+        "fault"
+      ],
+      "level": "V4",
+      "source": "attested",
+      "attestedBy": [
+        "runner"
+      ],
+      "procedure": "Run targeted fault-injection checks.",
+      "description": "Placeholder for fault evidence.",
+      "rationale": "Replace with a real check; this preset must not pass on a dummy command."
+    },
+    {
+      "id": "placeholder.release",
+      "kinds": [
+        "release"
+      ],
+      "level": "V4",
+      "source": "attested",
+      "attestedBy": [
+        "runner"
+      ],
+      "procedure": "Verify release prerequisites on the controlled runner.",
+      "description": "Placeholder for release evidence.",
+      "rationale": "Replace with a real check; this preset must not pass on a dummy command."
+    }
+  ]
+}
