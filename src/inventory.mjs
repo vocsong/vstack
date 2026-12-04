@@ -15,7 +15,12 @@ export async function compareInventory(check, { cwd, base, candidate, task, tmpD
   const reason = (code, detail) => ({ code, detail, check: check.id });
   const unavailable = detail => {
     const code = 'INVENTORY_BASELINE_UNAVAILABLE';
-    if (result.status === 'PASS') Object.assign(result, { status: 'BLOCKED', reason: code });
+    if (result.status === 'FAIL') {
+      const original = [result.status, result.reason, result.detail].filter(Boolean).join(': ');
+      detail = `${detail}; candidate result: ${original}`;
+      result.detail = detail;
+    }
+    if (result.status !== 'ERROR') Object.assign(result, { status: 'BLOCKED', reason: code });
     return [reason(code, detail)];
   };
   const stateFailure = error => {
@@ -43,9 +48,9 @@ export async function compareInventory(check, { cwd, base, candidate, task, tmpD
       (!from.inventory.length && baseline.exitCode !== 0)) {
     return unavailable(baseline?.reason ?? 'Base run did not produce a usable inventory');
   }
-  // An incomplete candidate report already failed the check. It cannot prove removal.
-  if (!to || to.collectionErrors) return result.status === 'PASS' ?
-    unavailable('Candidate run did not produce a usable inventory for baseline comparison') : [];
+  if (!to || to.collectionErrors) {
+    return unavailable('Candidate run did not produce a usable inventory for baseline comparison');
+  }
   const removed = countNames(task.testChanges?.removed ?? []);
   const suppressed = countNames(task.testChanges?.suppressed ?? []);
   const withStatus = (inventory, ...statuses) => countNames(inventory

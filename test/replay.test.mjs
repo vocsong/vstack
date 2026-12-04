@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256 } from '../src/policy.mjs';
+import { linkTargets, withWorktree } from '../src/worktree.mjs';
 
 const cli = fileURLToPath(new URL('../bin/vstack.mjs', import.meta.url));
 const file = 'regression.test.mjs';
@@ -82,6 +83,17 @@ test('TAP replay confirms a named pass and notes other failing tests', t => {
   assert.deepEqual(result.reasons.map(reason => reason.code), ['CANDIDATE_NOT_PASSING']);
 });
 
+test('replay notes a candidate skip without losing confirmation of the named test', t => {
+  const r = fixture(t, 'export default 41;\n', { extraTests: "test.skip('other', () => {});\n" });
+  const { status, result } = run(r);
+  assert.equal(status, 0);
+  assert.equal(result.result, 'CONFIRMED');
+  assert.equal(result.candidate.status, 'FAIL');
+  assert.equal(result.candidate.counts.fail, 0);
+  assert.equal(result.candidate.counts.skipped, 1);
+  assert.deepEqual(result.reasons.map(reason => reason.code), ['CANDIDATE_NOT_PASSING']);
+});
+
 test('TAP replay is inconclusive when the candidate named test passes but a suite hook fails', t => {
   const r = fixture(t, 'export default 41;\n', { reporter: 'tap', extraTests: `
 import { after, describe } from 'node:test';
@@ -132,6 +144,7 @@ export default 41;
   writeFileSync(join(outside, 'sentinel'), 'intact');
   const { status, result } = run(r);
   assert.equal(readFileSync(join(outside, 'sentinel'), 'utf8'), 'intact');
+  assert.equal(readFileSync(join(r.cwd, 'deps', 'expected.mjs'), 'utf8'), 'export default 42;\n');
   assert.equal(status, 1);
   assert.ok(result.reasons.some(reason => reason.code === 'BASE_SETUP_ERROR' && /missing.*deps/i.test(reason.detail)),
     JSON.stringify(result.reasons));
@@ -150,6 +163,28 @@ test('replay rejects external and nested link targets as invalid input', t => {
   assert.equal(conflicting.status, 2);
   assert.deepEqual(conflicting.result.reasons.map(reason => reason.code), ['INVALID_INPUT']);
   assert.match(conflicting.result.reasons[0].detail, /nested link/i);
+});
+
+test('worktree cleanup appends its failure to the action error', async t => {
+  const r = fixture(t, 'export default 41;\n');
+  const actionError = new Error('action failed');
+  await assert.rejects(withWorktree({ cwd: r.cwd, commit: r.base, tmpDir: r.root, links: ['deps'] }, tree => {
+    unlinkSync(join(tree, 'deps'));
+    throw actionError;
+  }), error => {
+    assert.match(error.message, /action failed.*cleanup.*missing.*deps/i);
+    assert.equal(error.cause, actionError);
+    return true;
+  });
+  assert.equal(readFileSync(r.dependency, 'utf8'), 'export default 42;\n');
+  assert.equal(r.git('worktree', 'list', '--porcelain').split('\n').filter(line => line.startsWith('worktree ')).length, 1);
+});
+
+test('macOS rejects case-variant nested links before resolving paths', () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  try { assert.throws(() => linkTargets(tmpdir(), ['deps', 'Deps/child']), /nested link/i); }
+  finally { Object.defineProperty(process, 'platform', platform); }
 });
 
 function interruptedReplay(t, signal, exitCode) {

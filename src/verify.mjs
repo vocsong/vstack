@@ -242,9 +242,17 @@ async function verify(options, cleanupGitHome) {
             const attested = evidence.get(result.id);
             const inventory = inventoryChecks.get(result.id);
             if (inventory) {
+              const ran = result.source === 'run' && result.status !== 'NOT_RUN';
+              if (ran && attested?.status === 'FAIL') {
+                const detail = `Accepted FAIL evidence: ${attested.ref}`;
+                reasons.push({ code: 'CHECK_FAILED', detail, check: result.id });
+                if (result.status === 'FAIL') return result;
+                const previous = result.status === 'PASS' ? '' : [result.status, result.reason, result.detail].filter(Boolean).join(': ');
+                return { ...result, status: 'FAIL', reason: 'CHECK_FAILED', detail: [detail, previous].filter(Boolean).join('; ') };
+              }
               if (result.status === 'BLOCKED' || result.reason === 'INTERNAL_ERROR' ||
                   ['TEST_REMOVED', 'TEST_SUPPRESSED'].includes(result.reason)) return result;
-              const fromEvidence = attested && (attested.status !== 'PASS' || !['FAIL', 'ERROR'].includes(result.status));
+              const fromEvidence = attested && !ran;
               if (inventory.requiresAttestation || inventory.source === 'attested' ||
                   (fromEvidence && (result.source !== 'carried' || attested.status === 'FAIL')) ||
                   (waiver && options.execute === false && result.source !== 'carried')) {
@@ -252,7 +260,7 @@ async function verify(options, cleanupGitHome) {
                 reasons.push({ code, detail: 'Baseline inventory requires a vstack run or a same-base, same-task carried result', check: result.id });
                 return { ...result, status: 'BLOCKED', reason: code };
               }
-              if (result.source === 'carried') return result;
+              if (result.source === 'carried' || (ran && !waiver)) return result;
             }
             if (waiver) return { ...result, status: 'WAIVED', reason: waiver.reason };
             // An attested PASS cannot hide a failure observed in this run.

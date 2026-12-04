@@ -64,7 +64,7 @@ async function runReplay({ cwd, base, candidate, check, tests, name, links = che
     else if (matches[0].status === 'pass') add('BASE_PASSED', name);
     else if (matches[0].status !== 'fail' || baseline.status !== 'FAIL' || !baseline.exitCode) add('BASE_NOT_FAILING', name);
   }
-  let otherFailures = false;
+  let candidateNote = false;
   try {
     recheckGitState(cwd, before, candidate, tmpDir);
     snapshot(cwd, base, candidate);
@@ -74,9 +74,10 @@ async function runReplay({ cwd, base, candidate, check, tests, name, links = che
     const matches = named(green);
     if (green[resultDetails]?.collectionErrors || green.status === 'ERROR' ||
         matches.length !== 1 || matches[0].status !== 'pass') add('CANDIDATE_NOT_PASSING', name);
-    else otherFailures = green.counts.fail > 0;
+    else candidateNote = green.status !== 'PASS';
   } catch (error) { add('CANDIDATE_CHANGED', error.message); }
   const result = reasons.length ? 'INCONCLUSIVE' : 'CONFIRMED';
-  if (otherFailures) add('CANDIDATE_NOT_PASSING', 'The named test passed, but other candidate tests failed');
+  if (candidateNote) add('CANDIDATE_NOT_PASSING',
+    `The named test passed, but the candidate run was ${green.status}${green.reason ? ` (${green.reason})` : ''}`);
   return { result, baseline, candidate: green, reasons };
 }

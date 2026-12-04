@@ -30,7 +30,7 @@ export function linkTargets(cwd, links) {
   if (!Array.isArray(links) || links.length > 20 || !links.every(validateLiteralPath) || new Set(links).size !== links.length) {
     throw new Error('Supply at most 20 distinct literal repo-relative link directories');
   }
-  const keys = process.platform === 'win32' ? links.map(path => path.toLowerCase()) : links;
+  const keys = ['win32', 'darwin'].includes(process.platform) ? links.map(path => path.toLowerCase()) : links;
   for (const [i, path] of keys.entries()) {
     if (keys.some((other, j) => i !== j && (path === other || path.startsWith(`${other}/`)))) {
       throw new Error(`${links[i]}: duplicate or nested link directory`);
@@ -72,17 +72,7 @@ export async function withWorktree({ cwd, commit, tmpDir, links = [] }, action) 
   const tree = join(root, 'tree');
   const created = [];
   let added = false;
-  try {
-    git(cwd, '-c', 'core.hooksPath=' + join(root, 'no-hooks'), 'worktree', 'add', '--detach', tree, commit);
-    added = true;
-    for (const { path, target } of targets) {
-      const location = treePath(tree, path, true);
-      if (statIfPresent(location)) throw new Error(`${path}: link destination already exists on the base`);
-      symlinkSync(target, location, process.platform === 'win32' ? 'junction' : 'dir');
-      created.push(path);
-    }
-    return await action(tree);
-  } finally {
+  const cleanup = () => {
     const missing = created.filter(path => {
       try { return !statIfPresent(treePath(tree, path))?.isSymbolicLink(); }
       catch { return true; } // A removed or replaced parent also invalidates the link.
@@ -96,5 +86,27 @@ export async function withWorktree({ cwd, commit, tmpDir, links = [] }, action) 
     } finally { git(cwd, 'worktree', 'prune'); }
     rmdirSync(root);
     if (missing.length) throw new Error(`Configured baseline links missing or replaced: ${missing.join(', ')}`);
+  };
+  let actionFailure;
+  try {
+    git(cwd, '-c', 'core.hooksPath=' + join(root, 'no-hooks'), 'worktree', 'add', '--detach', tree, commit);
+    added = true;
+    for (const { path, target } of targets) {
+      const location = treePath(tree, path, true);
+      if (statIfPresent(location)) throw new Error(`${path}: link destination already exists on the base`);
+      symlinkSync(target, location, process.platform === 'win32' ? 'junction' : 'dir');
+      created.push(path);
+    }
+    return await action(tree);
+  } catch (error) {
+    actionFailure = { error };
+    throw error;
+  } finally {
+    try { cleanup(); }
+    catch (error) {
+      if (!actionFailure) throw error;
+      const cause = actionFailure.error;
+      throw new Error(`${cause?.message ?? cause}; worktree cleanup failed: ${error.message}`, { cause });
+    }
   }
 }

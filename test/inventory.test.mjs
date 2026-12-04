@@ -17,7 +17,7 @@ test('remove', () => {});
 test('suppress', () => {});
 `;
 
-function fixture(t, { before = baseSuite, after = baseSuite, key, checkOptions = {}, extraChecks = [] } = {}) {
+function fixture(t, { before = baseSuite, after = baseSuite, key, roles = ['runner'], checkOptions = {}, extraChecks = [] } = {}) {
   const root = mkdtempSync(join(tmpdir(), 's4-inventory-')), cwd = join(root, 'repo');
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(cwd);
@@ -28,7 +28,7 @@ function fixture(t, { before = baseSuite, after = baseSuite, key, checkOptions =
   git('config', 'user.name', 'Test');
   const put = (path, text) => writeFileSync(join(cwd, path), text);
   const commit = msg => { git('add', '.'); git('commit', '-qm', msg); return git('rev-parse', 'HEAD'); };
-  const policy = { version: 2, keys: key ? [{ id: 'runner', roles: ['runner'], publicKey: key.publicKey.export({ type: 'spki', format: 'pem' }) }] : [],
+  const policy = { version: 2, keys: key ? [{ id: 'runner', roles, publicKey: key.publicKey.export({ type: 'spki', format: 'pem' }) }] : [],
     rules: [], protected: [], fallback: { id: 'fallback', level: 'V0', require: ['unit', ...extraChecks.map(check => check.id)] },
     checks: [{ id: 'unit', kinds: ['unit'], source: 'run', level: 'V0', inventory: 'baseline', links: ['deps'],
       inputs: ['suite.test.mjs'], report: 'junit', timeoutMs: 5000,
@@ -159,6 +159,62 @@ for (const source of ['attested', 'run']) {
       assert.equal(report.checks[0].status, 'BLOCKED');
       assert.ok(report.reasons.some(r => r.code === 'INVENTORY_BASELINE_UNAVAILABLE' && r.check === 'unit'));
     }
+  });
+}
+
+for (const [runStatus, evidenceStatus] of [['PASS', 'PASS'], ['PASS', 'FAIL'], ['FAIL', 'FAIL']]) {
+  test(`inventory run ${runStatus} keeps its execution with accepted ${evidenceStatus} evidence`, async t => {
+    const key = generateKeyPairSync('ed25519');
+    const after = runStatus === 'PASS' ? baseSuite : baseSuite + "test.skip('new test', () => {});\n";
+    const { root, run } = fixture(t, { key, after, checkOptions: { needs: ['local'], attestedBy: ['runner'] } });
+    const available = ['local'];
+    const initial = await run(undefined, { available });
+    assert.equal(initial.outcome, runStatus);
+    const [original] = initial.checks;
+    assert.ok(original.inventorySha256);
+    const { definitionSha256, inputsSha256 } = original;
+    const ref = 'external-test-run';
+    const attestation = signAttestation({ type: 'evidence', binding: initial.binding, check: 'unit', status: evidenceStatus,
+      definitionSha256, inputsSha256, ref,
+      counts: { tests: 1, pass: Number(evidenceStatus === 'PASS'), fail: Number(evidenceStatus === 'FAIL'), skipped: 0, todo: 0, cancelled: 0 },
+    }, { key: key.privateKey, keyId: 'runner' });
+    const file = join(root, 'attestation.json');
+    writeFileSync(file, JSON.stringify(attestation));
+    const report = await run(undefined, { available, attestations: [file] });
+    assert.equal(report.attestations[0]?.accepted, true, JSON.stringify(report.reasons));
+    assert.equal(report.outcome, evidenceStatus, JSON.stringify(report.reasons));
+    const [result] = report.checks;
+    assert.equal(result.status, evidenceStatus);
+    assert.equal(result.source, 'run');
+    assert.equal(result.inventorySha256, original.inventorySha256);
+    assert.deepEqual(result.counts, original.counts);
+    if (evidenceStatus === 'FAIL') {
+      assert.ok(report.reasons.some(r => r.code === 'CHECK_FAILED' && r.check === 'unit' && r.detail.includes(ref)));
+    } else assert.deepEqual(report.reasons, initial.reasons);
+    if (runStatus === 'FAIL') assert.equal(result.reason, 'MISSING_OR_INCOMPLETE_TEST_SUMMARY');
+  });
+}
+
+for (const side of ['candidate', 'base']) {
+  test(`waiver cannot mask unavailable ${side} inventory alongside a candidate FAIL`, async t => {
+    const key = generateKeyPairSync('ed25519');
+    const { root, run } = fixture(t, { key, roles: ['approver'], checkOptions: { waivable: true },
+      before: side === 'base' ? 'process.exit(1);\n' : baseSuite,
+      after: side === 'candidate' ? "import './missing.mjs';\n" : baseSuite + "test.skip('new test', () => {});\n" });
+    const initial = await run();
+    const file = join(root, 'waiver.json');
+    writeFileSync(file, JSON.stringify(signAttestation({ type: 'waiver', binding: initial.binding, check: 'unit',
+      reason: 'Known runner failure' }, { key: key.privateKey, keyId: 'runner' })));
+    const report = await run(undefined, { attestations: [file] });
+    assert.equal(report.attestations[0]?.accepted, true, JSON.stringify(report.reasons));
+    assert.equal(report.outcome, 'BLOCKED', JSON.stringify(report.reasons));
+    assert.equal(report.criteria[0].status, 'BLOCKED');
+    const [check] = report.checks;
+    assert.equal(check.status, 'BLOCKED');
+    assert.equal(check.reason, 'INVENTORY_BASELINE_UNAVAILABLE');
+    assert.match(check.detail, /candidate result: FAIL/);
+    if (side === 'base') assert.match(check.detail, /MISSING_OR_INCOMPLETE_TEST_SUMMARY/);
+    assert.ok(report.reasons.some(r => r.code === check.reason && r.check === check.id && r.detail.includes(check.detail)));
   });
 }
 
