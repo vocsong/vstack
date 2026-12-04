@@ -262,7 +262,17 @@ async function verify(options, cleanupGitHome) {
               }
               if (result.source === 'carried' || (ran && !waiver)) return result;
             }
-            if (waiver) return { ...result, status: 'WAIVED', reason: waiver.reason };
+            if (waiver) {
+              if (result.source === 'run' && ['FAIL', 'ERROR'].includes(result.status)) {
+                const unavailable = reasons.find(reason => reason.check === result.id && reason.code === 'INVENTORY_BASELINE_UNAVAILABLE');
+                if (unavailable) {
+                  const original = [result.status, result.reason, result.detail].filter(Boolean).join(': ');
+                  unavailable.detail = `${unavailable.detail}; candidate result: ${original}`;
+                  return { ...result, status: 'BLOCKED', reason: unavailable.code, detail: unavailable.detail };
+                }
+              }
+              return { ...result, status: 'WAIVED', reason: waiver.reason };
+            }
             // An attested PASS cannot hide a failure observed in this run.
             if (!attested || (attested.status === 'PASS' && ['FAIL', 'ERROR'].includes(result.status)) || result.status === 'BLOCKED') return result;
             const { id, kinds, definitionSha256, inputsSha256 } = result;

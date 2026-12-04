@@ -15,12 +15,7 @@ export async function compareInventory(check, { cwd, base, candidate, task, tmpD
   const reason = (code, detail) => ({ code, detail, check: check.id });
   const unavailable = detail => {
     const code = 'INVENTORY_BASELINE_UNAVAILABLE';
-    if (result.status === 'FAIL') {
-      const original = [result.status, result.reason, result.detail].filter(Boolean).join(': ');
-      detail = `${detail}; candidate result: ${original}`;
-      result.detail = detail;
-    }
-    if (result.status !== 'ERROR') Object.assign(result, { status: 'BLOCKED', reason: code });
+    if (result.status === 'PASS') Object.assign(result, { status: 'BLOCKED', reason: code });
     return [reason(code, detail)];
   };
   const stateFailure = error => {

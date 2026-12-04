@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { canonicalJSON, signAttestation } from '../src/attest.mjs';
 import { sha256, validatePolicy } from '../src/policy.mjs';
 import { resultDetails } from '../src/runner.mjs';
-import { verifyCandidate } from '../src/verify.mjs';
+import { reportExitCode, verifyCandidate } from '../src/verify.mjs';
 
 const baseSuite = `import test from 'node:test';
 import './deps/module.mjs';
@@ -195,6 +195,24 @@ for (const [runStatus, evidenceStatus] of [['PASS', 'PASS'], ['PASS', 'FAIL'], [
   });
 }
 
+for (const [side, options] of [
+  ['base', { before: 'process.exit(1);\n', after: baseSuite.replace("test('keep', () => {});", "test('keep', () => { throw new Error('test failed'); });") }],
+  ['candidate', { after: "import './missing.mjs';\n" }],
+]) {
+  test(`unavailable ${side} inventory preserves an unwaived candidate FAIL`, async t => {
+    const { run } = fixture(t, options);
+    const report = await run();
+    assert.equal(reportExitCode(report), 1, JSON.stringify(report.reasons));
+    assert.equal(report.outcome, 'FAIL');
+    assert.equal(report.checks[0].status, 'FAIL');
+    assert.equal(report.criteria[0].status, 'FAIL');
+    const checkReasons = report.reasons.filter(r => r.check === 'unit');
+    assert.deepEqual(checkReasons.map(r => r.code).sort(), ['CHECK_FAILED', 'INVENTORY_BASELINE_UNAVAILABLE']);
+    assert.equal(report.checks[0].exitCode, 1);
+    if (side === 'base') assert.equal(report.checks[0].counts?.fail, 1);
+  });
+}
+
 for (const side of ['candidate', 'base']) {
   test(`waiver cannot mask unavailable ${side} inventory alongside a candidate FAIL`, async t => {
     const key = generateKeyPairSync('ed25519');
@@ -217,6 +235,34 @@ for (const side of ['candidate', 'base']) {
     assert.ok(report.reasons.some(r => r.code === check.reason && r.check === check.id && r.detail.includes(check.detail)));
   });
 }
+
+test('timeout with unavailable inventory stays ERROR unless an accepted waiver blocks it', async t => {
+  const key = generateKeyPairSync('ed25519');
+  const { root, run } = fixture(t, { key, roles: ['approver'], before: 'process.exit(1);\n',
+    after: 'setInterval(() => {}, 1000);\n',
+    checkOptions: { waivable: true, timeoutMs: 1000, argv: ['node', 'suite.test.mjs'] } });
+  const initial = await run();
+  assert.equal(reportExitCode(initial), 5, JSON.stringify(initial.reasons));
+  assert.equal(initial.outcome, 'ERROR');
+  assert.equal(initial.checks[0].status, 'ERROR');
+  assert.equal(initial.checks[0].reason, 'TIMEOUT');
+  assert.deepEqual(initial.reasons.filter(r => r.check === 'unit').map(r => r.code).sort(),
+    ['CHECK_ERROR', 'INVENTORY_BASELINE_UNAVAILABLE']);
+
+  const file = join(root, 'waiver.json');
+  writeFileSync(file, JSON.stringify(signAttestation({ type: 'waiver', binding: initial.binding, check: 'unit',
+    reason: 'Known runner timeout' }, { key: key.privateKey, keyId: 'runner' })));
+  const waived = await run(undefined, { attestations: [file] });
+  assert.equal(waived.attestations[0]?.accepted, true, JSON.stringify(waived.reasons));
+  assert.equal(reportExitCode(waived), 2);
+  assert.equal(waived.outcome, 'BLOCKED');
+  assert.equal(waived.criteria[0].status, 'BLOCKED');
+  const [check] = waived.checks;
+  assert.equal(check.status, 'BLOCKED');
+  assert.equal(check.reason, 'INVENTORY_BASELINE_UNAVAILABLE');
+  assert.match(check.detail, /candidate result: ERROR: TIMEOUT/);
+  assert.deepEqual(waived.reasons.filter(r => r.check === 'unit').map(r => r.code), ['INVENTORY_BASELINE_UNAVAILABLE']);
+});
 
 for (const [code, action, status] of [
   ['INTERNAL_ERROR', cwd => `mkdirSync(${JSON.stringify(join(cwd, '.git', 'config.worktree'))})`, 'ERROR'],
