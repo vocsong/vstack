@@ -1,6 +1,6 @@
 # vstack v0.2 — AEVF combined verification engine
 
-Status: signed off · 2026-12-03
+Status: done · signed off 2026-12-03 · all slices merged; integrated acceptance AC-18 passed
 
 AEVF v0.1 runs checks deterministically but only understands Node TAP, one kind per check and
 owner-pinned policy files. Vocs Code's verification scripts (path-rule check planning from the base
@@ -250,7 +250,7 @@ spec says the later slice provides the behaviour.
 - Planner and validation (AC-01–05): `plan()` and `vstack plan` against throwaway Git repos built in
   the test (existing `test/core.test.mjs` pattern). Misses real-repo path volume.
 - Report parsing (AC-06): parser unit tests on **committed fixtures generated from the real tools**
-  (Vitest from `G:\Vocs-Code\node_modules`, Playwright, pytest if available) — never hand-written
+  (Vitest from a Vocs Code checkout's `node_modules`, Playwright, pytest if available) — never hand-written
   XML only. Misses future reporter format drift.
 - Runner (AC-07–09): `executeCheck` with `process.execPath` scripts; Windows-only cases run in the
   windows CI leg and locally. Misses process-tree isolation (out of scope).
@@ -285,8 +285,9 @@ Ready first: S1. Then in parallel: S2, S3. Then S4 (after S2). Last: S5.
 - [x] S1 Foundation (vocsong/vstack PR 1; hardening S1b in PR 2)
 - [x] S2 Runner and report ingestion (vocsong/vstack PR 4)
 - [x] S3 Attestations and gate (vocsong/vstack PR 3)
-- [ ] S4 Replay and inventory
-- [ ] S5 Docs, preset and integrated acceptance
+- [x] S4 Replay and inventory (vocsong/vstack PR 5; exit-code follow-up S4b in PR 6)
+- [x] S5 Docs, preset and integrated acceptance (vocsong/vstack PR 7; AC-18 passed on Vocs Code
+  `073e145` → `5f74713`, Vitest 25/25)
 
 ## Out of scope
 
