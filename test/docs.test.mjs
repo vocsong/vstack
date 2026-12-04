@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -46,6 +46,40 @@ test('README, top-level docs and skill Markdown point to existing local targets'
   }
 });
 
+test('Claude marketplace points at the skills-only plugin in this repo', () => {
+  for (const manifest of ['.claude-plugin/marketplace.json', '.claude-plugin/plugin.json']) {
+    assert.ok(existsSync(join(root, manifest)), `Missing Claude manifest: ${manifest}`);
+  }
+  const marketplace = json('.claude-plugin/marketplace.json');
+  const plugin = json('.claude-plugin/plugin.json');
+  assert.deepEqual(Object.keys(marketplace).sort(), ['$schema', 'name', 'owner', 'plugins']);
+  assert.equal(marketplace.name, 'vstack');
+  assert.ok(marketplace.owner.name);
+  assert.equal(marketplace.plugins.length, 1);
+  const [entry] = marketplace.plugins;
+  assert.equal(entry.name, plugin.name);
+  assert.equal(plugin.name, 'vstack');
+  assert.equal(entry.source, './');
+  assert.deepEqual(Object.keys(entry).sort(), ['description', 'name', 'source']);
+  assert.deepEqual(Object.keys(plugin).sort(), ['author', 'description', 'name', 'version']);
+  const source = resolve(root, entry.source);
+  assert.ok(statSync(join(source, '.claude-plugin', 'plugin.json')).isFile());
+  // Claude discovers skills/ by convention, as it does for the reference plugin.
+  assert.ok(statSync(join(source, 'skills', 'vcore', 'SKILL.md')).isFile());
+  for (const path of ['bin', 'agents', 'commands', 'hooks', '.mcp.json', '.lsp.json']) {
+    assert.equal(existsSync(join(source, path)), false, `Unexpected global plugin component: ${path}`);
+  }
+});
+
+test('Pi manifest exposes only the shared skills directory', () => {
+  const pkg = json('package.json');
+  assert.deepEqual(pkg.pi, { skills: ['./skills'] });
+  assert.ok(pkg.keywords.includes('pi-package'));
+  for (const dir of pkg.pi.skills) {
+    assert.ok(statSync(resolve(root, dir, 'vcore', 'SKILL.md')).isFile());
+  }
+});
+
 const literals = text => Array.from(text.matchAll(/'([\w-]+)'/g), ([, name]) => name);
 
 test('fenced CLI examples only use flags accepted by their command and type', () => {
@@ -66,13 +100,14 @@ test('fenced CLI examples only use flags accepted by their command and type', ()
     ([, type, fields]) => [type, literals(fields)]));
   const replay = [...array(replaySource, 'common'), ...array(replaySource, 'local')];
   const commands = new Map(Object.entries({ plan: common, verify, gate, attest, replay }));
-  const rootFlags = ['help', 'version'].filter(flag => read('bin/vstack.mjs').includes(`'--${flag}'`));
+  const rootFlags = ['help', 'version'].filter(flag => read('cli/vstack.mjs').includes(`'--${flag}'`));
 
   const seen = new Set();
-  for (const page of [...pages, 'examples/vocs-code/ac18-run.md', 'skills/vstack/SKILL.md']) {
+  for (const page of [...pages, 'examples/vocs-code/ac18-run.md', 'skills/vstack/SKILL.md', 'skills/vstack-install/SKILL.md']) {
     for (const [, , block] of read(page).matchAll(fences)) {
       for (const line of block.replace(/\\\r?\n/g, ' ').split(/\r?\n/)) {
-        const match = /^\s*(?:vstack|node\s+bin\/vstack\.mjs)\s+(\S+)(.*)$/.exec(line);
+        assert.doesNotMatch(line, /^\s*node\s+bin\/vstack\.mjs(?:\s|$)/, `${page}: obsolete CLI path`);
+        const match = /^\s*(?:vstack|node\s+cli\/vstack\.mjs)\s+(\S+)(.*)$/.exec(line);
         if (!match) continue;
         const [, op, args] = match;
         if ((rootFlags.includes(op.slice(2)) && op.startsWith('--') || op === '-h') && !args.trim()) continue;

@@ -40,7 +40,7 @@ try {
     const common = ['--workspace', workspace, '--base', base, '--candidate', git('rev-parse', 'HEAD'),
       '--task', task, '--task-sha256', digest(task)];
     const policyArgs = mode === 'pinned' ? ['--policy', policy, '--policy-sha256', digest(policy)] : [];
-    const result = spawnSync(process.execPath, [fixture('../bin/vstack.mjs'), 'verify', ...common, ...policyArgs],
+    const result = spawnSync(process.execPath, [fixture('../cli/vstack.mjs'), 'verify', ...common, ...policyArgs],
       { encoding: 'utf8' });
     if (result.error) throw result.error;
     console.log(result.stdout.trim());

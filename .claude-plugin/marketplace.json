@@ -1,0 +1,14 @@
+{
+  "$schema": "https://code.claude.com/schemas/marketplace.json",
+  "name": "vstack",
+  "owner": {
+    "name": "Vocs Ong"
+  },
+  "plugins": [
+    {
+      "name": "vstack",
+      "source": "./",
+      "description": "v* playbook skills and pinned vstack CLI setup"
+    }
+  ]
+}

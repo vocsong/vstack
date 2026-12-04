@@ -11,7 +11,7 @@ function* modules(dir) {
   }
 }
 let count = 0;
-for (const root of ['bin', 'src', 'scripts']) {
+for (const root of ['cli', 'src', 'scripts']) {
   for (const path of modules(fileURLToPath(new URL(`../${root}/`, import.meta.url)))) {
     const result = spawnSync(process.execPath, ['--check', path], { stdio: 'inherit' });
     if (result.error) throw result.error;

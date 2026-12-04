@@ -1,0 +1,8 @@
+{
+  "name": "vstack",
+  "version": "0.2.0",
+  "description": "v* playbook skills for evidence-based engineering, including pinned CLI setup.",
+  "author": {
+    "name": "Vocs Ong"
+  }
+}

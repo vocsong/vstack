@@ -16,7 +16,7 @@ import { executeCheck } from '../src/runner.mjs';
 import { fingerprintCheck } from '../src/fingerprint.mjs';
 import { exitCodes, outcomeFor } from '../src/exit.mjs';
 
-const cli = fileURLToPath(new URL('../bin/vstack.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../cli/vstack.mjs', import.meta.url));
 const check = (over = {}) => ({ id: 'lint', kinds: ['lint'], level: 'V0', source: 'run',
   argv: [process.execPath, '-e', ''], timeoutMs: 5000, report: 'exit', ...over });
 const policy = () => ({ version: 2, protected: [], rules: [], fallback: { id: 'fallback', level: 'V0', require: [] }, checks: [check()], keys: [] });

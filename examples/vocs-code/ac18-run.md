@@ -12,9 +12,9 @@ TASK_SHA=eb32fe85c5fbdc9692d0f577a922bb7133210a9bff2cc9f079381c4774a94866
 git clone --local --no-hardlinks --no-checkout "$SOURCE_REPO" "$CLONE"
 git -C "$CLONE" checkout --detach "$CANDIDATE"
 # After creating the junction:
-node bin/vstack.mjs plan --workspace "$CLONE" --base "$BASE" --candidate "$CANDIDATE" \
+node cli/vstack.mjs plan --workspace "$CLONE" --base "$BASE" --candidate "$CANDIDATE" \
   --policy "$POLICY" --policy-sha256 "$POLICY_SHA" --task "$TASK" --task-sha256 "$TASK_SHA"
-node bin/vstack.mjs verify --workspace "$CLONE" --base "$BASE" --candidate "$CANDIDATE" \
+node cli/vstack.mjs verify --workspace "$CLONE" --base "$BASE" --candidate "$CANDIDATE" \
   --policy "$POLICY" --policy-sha256 "$POLICY_SHA" --task "$TASK" --task-sha256 "$TASK_SHA" \
   --logs "$CHECK_LOG_DIR"
 ```

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
@@ -14,7 +14,7 @@ import { canonicalJSON, signReport, verifyAttestations } from './attest.mjs';
 import { decide } from './gate.mjs';
 import { exitCodes, hookReason } from './exit.mjs';
 
-export const version = '0.2.0';
+export const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const emptyPlan = () => ({ checks: [], rules: [], approvals: [], reviews: [], criteria: [], violations: [], errors: [] });
 
 function repoPolicyChange(cwd, base, candidate, path) {

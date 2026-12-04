@@ -2,6 +2,11 @@
 
 vstack is the portable implementation of the **Agentic Engineering Verification Framework (AEVF)**. It decides whether an exact Git change is in scope and has the checks, evidence and independent review its risk level requires. It runs locally or in CI with no runtime npm dependencies. It never merges or deploys.
 
+## Install
+
+See the [install guide](docs/install.md) for the Claude Code plugin, Pi package and
+integrity-checked CLI pin. **The CLI is not yet published to npm.** Try it from a checkout below.
+
 ## Try it in 60 seconds
 
 From this checkout, with Node.js 22+ and Git 2.31+:
@@ -35,7 +40,7 @@ Agents submit only the candidate ID; local checks are advisory. Only report PASS
 | `vstack replay` | Check that a named test goes red on the base and green on the candidate. See [replay flags and exit codes](docs/operator-guide.md#replay-and-baseline-inventory). |
 
 ```sh
-node bin/vstack.mjs --help
+node cli/vstack.mjs --help
 ```
 
 | Exit | Outcome |
