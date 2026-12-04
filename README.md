@@ -13,6 +13,11 @@ npm run demo
 
 The demo verifies two commits in a disposable repository: one `PASS`, then one intentional `FAIL`. The demo exits zero only when both outcomes match.
 
+## Playbooks
+
+vstack also maintains the v* playbook suite for planning, building, verifying and reviewing changes.
+See [Playbooks](docs/playbooks.md) to choose a playbook and configure your repo's overlay.
+
 ## How it decides
 
 The base commit selects the applied policy in base mode. The controller, not the implementing agent, chooses the base from a protected branch or merge target the implementer cannot write to (for example, by computing `git merge-base origin/main <candidate>`). Only changes from base to candidate are proposals. If no such trusted branch or target exists, use an owner-pinned external policy.
