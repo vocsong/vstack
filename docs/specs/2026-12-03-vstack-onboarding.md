@@ -41,6 +41,13 @@ the whole v* suite, project hooks and an MCP server; an onboarding grill writes 
      ID, but always allow an honest BLOCKED or INCONCLUSIVE report through (no endless loops).
    - The MCP server exposes only `plan`, `verify`, `gate`, `status` and `report`. Policy
      administration, approvals and signing are never agent tools (AEVF spec §24).
+10. **Skill source of truth (settled 2026-12-04):** once T1 merges, vstack owns the v* skill text.
+    T1 imports from Vocs Code `origin/develop` at a pinned commit (`a51e57f`) and records it;
+    Vocs Code's `resources/skills/` copy is frozen except for changes ported from vstack, until
+    Vocs Code's adoption PR replaces it.
+11. **The controller owns the base (from v0.2 review):** hooks, CI and host processes compute the
+    base from a protected branch; agents hand over only the candidate ID, and their own runs are
+    advisory (v0.2 `skills/vstack/SKILL.md`).
 
 Defaults (object to any):
 - Harnesses in v0.3: Claude Code and Pi. Codex, OpenCode and Cursor come later through the same
@@ -78,18 +85,31 @@ Defaults (object to any):
 | OB-11 | Vocs Code repo with `.vocs/playbooks/` only | vstack skills read it through the fallback, unchanged | T1 |
 | OB-12 | End to end on a fresh sample repo in Claude Code and in Pi | Install → onboard → a hooked session → release gate all pass | T8 (integrated acceptance) |
 
-## Slices (draft — refined at sign-off)
+## Slices (refined 2026-12-04 against the merged v0.2 code)
 
-| id | slice | depends on |
-| --- | --- | --- |
-| T1 | Import the v* suite into vstack; `.vstack/` overlay with `.vocs/playbooks/` fallback; `.vstack-state/` | v0.2 S5 |
-| T2 | Packaging: npm `vstack` package, Claude Code plugin, Pi package, pinned install with integrity | T1 |
-| T3 | Onboarding: rework `vsetup` to discover, grill, write `policy.json` + overlay, prove | T1 |
-| T4 | Claude Stop hook + Pi extension | T2 |
-| T5 | MCP server | T2 |
-| T6 | Learning loop: history writer, `vretro` rework, proposal PRs, loosening hold | T1 |
-| T7 | Release gate workflow template + CI key flow | T2 |
-| T8 | Docs + integrated acceptance (OB-12) | T3–T7 |
+| id | slice | depends on | owns | acceptance |
+| --- | --- | --- | --- | --- |
+| T1 | Import the v* suite (16 skills incl. `vcore/scripts/builders.mjs`, `vfeature/pi/builder-wake.ts`, `CREDITS.md`) from Vocs Code `a51e57f`; overlay lookup `~/.vstack/` → `.vstack/` with `~/.vocs/playbooks/` / `.vocs/playbooks/` fallbacks; state in `<main checkout>/.vstack-state/` with `.vocs-code/playbooks/` kept when it already exists; Vocs-specific text generalised; port the builder and playbook-structure tests to `node:test` | v0.2 | `skills/{vcore,vfeature,vbugfix,…}/**` (not `skills/vstack/`), `test/{playbook-builders,playbook-builders-cleanup,playbooks}.test.mjs`, `docs/playbooks.md`, a README section | OB-11 + ported tests green on 3 OSes |
+| T1b | Wire the playbooks to the engine: `vverify`/`vmerge`/`vsetup` use `.vstack/policy.json` + `vstack plan/verify/gate/replay` (controller-owned base), keeping `feature-map.md` only for runtime recipes when a policy exists | T1 | the v* skill texts that run checks, `docs/playbooks.md` | a playbook run on a sample repo plans and verifies through the engine |
+| T2 | Packaging: npm `vstack` package, Claude Code plugin, Pi package, pinned install with integrity | T1 | packaging manifests, install script | OB-01, OB-02 |
+| T3 | Onboarding: rework `vsetup` to discover, grill, write `policy.json` + overlay, prove | T1b | `skills/vsetup/**`, onboarding helpers | OB-03, OB-04 |
+| T4 | Claude Stop hook + Pi extension (incl. porting the Pi builder-wake tests) | T2 | adapters | OB-05, OB-06 |
+| T5 | MCP server | T2 | `src/mcp/**` | OB-07 |
+| T6 | Learning loop: history writer, `vretro` rework, proposal PRs, loosening hold | T1b | `skills/vretro/**`, history writer | OB-08, OB-09 |
+| T7 | Release gate workflow template + CI key flow | T2 | workflow template, docs | OB-10 |
+| T8 | Docs + integrated acceptance (OB-12) | T3–T7 | docs | OB-12 |
+
+Ready first: T1. Then T1b and T2 in parallel; then T3, T4, T5, T6, T7; last T8.
+
+- [ ] T1 Import the v* suite
+- [ ] T1b Wire the playbooks to the engine
+- [ ] T2 Packaging
+- [ ] T3 Onboarding
+- [ ] T4 Hooks
+- [ ] T5 MCP server
+- [ ] T6 Learning loop
+- [ ] T7 Release gate
+- [ ] T8 Docs and integrated acceptance
 
 ## Out of scope
 
