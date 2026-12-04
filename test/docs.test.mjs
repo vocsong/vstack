@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -43,6 +43,31 @@ test('README, top-level docs and skill Markdown point to existing local targets'
         assert.ok(anchors(read(dest)).has(decodeURIComponent(fragment)), `${page}: missing heading ${target}`);
       }
     }
+  }
+});
+
+test('Claude marketplace points at the skills-only plugin in this repo', () => {
+  for (const manifest of ['.claude-plugin/marketplace.json', '.claude-plugin/plugin.json']) {
+    assert.ok(existsSync(join(root, manifest)), `Missing Claude manifest: ${manifest}`);
+  }
+  const marketplace = json('.claude-plugin/marketplace.json');
+  const plugin = json('.claude-plugin/plugin.json');
+  assert.deepEqual(Object.keys(marketplace).sort(), ['$schema', 'name', 'owner', 'plugins']);
+  assert.equal(marketplace.name, 'vstack');
+  assert.ok(marketplace.owner.name);
+  assert.equal(marketplace.plugins.length, 1);
+  const [entry] = marketplace.plugins;
+  assert.equal(entry.name, plugin.name);
+  assert.equal(plugin.name, 'vstack');
+  assert.equal(entry.source, './');
+  assert.deepEqual(Object.keys(entry).sort(), ['description', 'name', 'source']);
+  assert.deepEqual(Object.keys(plugin).sort(), ['author', 'description', 'name']);
+  const source = resolve(root, entry.source);
+  assert.ok(statSync(join(source, '.claude-plugin', 'plugin.json')).isFile());
+  // Claude discovers skills/ by convention, as it does for the reference plugin.
+  assert.ok(statSync(join(source, 'skills', 'vcore', 'SKILL.md')).isFile());
+  for (const path of ['agents', 'commands', 'hooks', '.mcp.json', '.lsp.json']) {
+    assert.equal(existsSync(join(source, path)), false, `Unexpected global plugin component: ${path}`);
   }
 });
 
