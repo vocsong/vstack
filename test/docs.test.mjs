@@ -103,7 +103,7 @@ test('fenced CLI examples only use flags accepted by their command and type', ()
   const rootFlags = ['help', 'version'].filter(flag => read('bin/vstack.mjs').includes(`'--${flag}'`));
 
   const seen = new Set();
-  for (const page of [...pages, 'examples/vocs-code/ac18-run.md', 'skills/vstack/SKILL.md']) {
+  for (const page of [...pages, 'examples/vocs-code/ac18-run.md', 'skills/vstack/SKILL.md', 'skills/vstack-install/SKILL.md']) {
     for (const [, , block] of read(page).matchAll(fences)) {
       for (const line of block.replace(/\\\r?\n/g, ' ').split(/\r?\n/)) {
         const match = /^\s*(?:vstack|node\s+bin\/vstack\.mjs)\s+(\S+)(.*)$/.exec(line);
