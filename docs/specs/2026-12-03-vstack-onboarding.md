@@ -48,6 +48,22 @@ the whole v* suite, project hooks and an MCP server; an onboarding grill writes 
 11. **The controller owns the base (from v0.2 review):** hooks, CI and host processes compute the
     base from a protected branch; agents hand over only the candidate ID, and their own runs are
     advisory (v0.2 `skills/vstack/SKILL.md`).
+12. **Two tiers — global advisory starter, strict per-project onboarding (settled 2026-12-04).** The global
+    install (harness package) is the pinned CLI plus the skills only: no hooks, no MCP, nothing that blocks.
+    In a project without `.vstack/`, playbooks run an **advisory starter profile** (existing tests only, self
+    or same-family review allowed, PRs always held) and `vstack` falls back to a built-in lenient **starter
+    policy** (V0/V1, no reviews), labelling every result `advisory — project not onboarded` with a nudge to run
+    `vstack onboard`. `vstack onboard`, per project, grills, writes `.vstack/policy.json` and the skill overlay,
+    and installs the project-scoped hooks and MCP server; that is where strictness comes from. (This refines
+    decision 9: hooks and MCP are installed per project by onboarding, never by the global install.)
+13. **Hosted CI is chosen per change by policy (settled 2026-12-04).** Rules and the fallback may set
+    `ci: "none" | "suggested" | "required"` (default `none`); `vstack plan` and reports carry
+    `hostedCi: {level, rules}` as advice. `vmerge` waits for hosted CI only when the plan says `suggested` or
+    `required`. Onboarding installs a pre-push hook running the policy's cheap checks (`build`/`lint`/`types`)
+    as a backstop to the Stop hook, and writes a workflow with no automatic `pull_request` gate: on-demand
+    `workflow_dispatch` with `tier: fast | full`, a post-merge full tier on the default branch (opens an issue
+    when red), and the release gate. Starter-profile projects get no hooks or workflow; `hostedCi` still shows
+    as advice.
 
 Defaults (object to any):
 - Harnesses in v0.3: Claude Code and Pi. Codex, OpenCode and Cursor come later through the same
@@ -58,6 +74,8 @@ Defaults (object to any):
   policy check once, `vstack plan`/`verify` on a sample patch, trigger each hook, list the MCP
   tools) → open the overlay as a light-path PR.
 - Unattended onboarding: `--defaults` accepts every recommendation and lists them in the PR.
+- The onboarding grill's first question offers a light / standard / strict preset, with a recommendation
+  from discovery.
 - Learning cadence: a proposal PR after every 10 completed runs, or on `vretro`.
 - Loosening changes are always held for a human merge (an always-hold rule in `merge.md`). If the
   project's policy enables human keys, a signed `policy-owner` approval is also required.
@@ -84,25 +102,31 @@ Defaults (object to any):
 | OB-10 | Release tag on the sample repo | The CI workflow re-runs checks fresh and signs the report with the CI key; V4 without human signatures is BLOCKED | T7 |
 | OB-11 | Vocs Code repo with `.vocs/playbooks/` only | vstack skills read it through the fallback, unchanged | T1 |
 | OB-12 | End to end on a fresh sample repo in Claude Code and in Pi | Install → onboard → a hooked session → release gate all pass | T8 (integrated acceptance) |
+| OB-13 | A project with no `.vstack/` and no `--policy` | `vstack plan`/`verify` use the starter policy with discovered checks, report `profile: starter`, `advisory: true` and a `vstack onboard` nudge; the global install adds no hook or MCP server | T1b (engine), T2 (install) |
+| OB-14 | Onboarding starts | The first question offers the light / standard / strict preset with a recommendation | T3 |
+| OB-15 | A change touching a rule with `ci: suggested` | `vstack plan` reports `hostedCi.level: suggested` naming the rule; `vmerge` waits for on-demand CI; any other change merges on local plus controller verification | T1b (engine), T1c (vmerge) |
+| OB-16 | Onboarding a project | It installs the pre-push cheap-check hook and writes the on-demand + post-merge + release workflow | T4, T7 |
 
 ## Slices (refined 2026-12-04 against the merged v0.2 code)
 
 | id | slice | depends on | owns | acceptance |
 | --- | --- | --- | --- | --- |
 | T1 | Import the v* suite (16 skills incl. `vcore/scripts/builders.mjs`, `vfeature/pi/builder-wake.ts`, `CREDITS.md`) from Vocs Code `a51e57f`; overlay lookup `~/.vstack/` → `.vstack/` with `~/.vocs/playbooks/` / `.vocs/playbooks/` fallbacks; state in `<main checkout>/.vstack-state/` with `.vocs-code/playbooks/` kept when it already exists; Vocs-specific text generalised; port the builder and playbook-structure tests to `node:test` | v0.2 | `skills/{vcore,vfeature,vbugfix,…}/**` (not `skills/vstack/`), `test/{playbook-builders,playbook-builders-cleanup,playbooks}.test.mjs`, `docs/playbooks.md`, a README section | OB-11 + ported tests green on 3 OSes |
-| T1b | Wire the playbooks to the engine: `vverify`/`vmerge`/`vsetup` use `.vstack/policy.json` + `vstack plan/verify/gate/replay` (controller-owned base), keeping `feature-map.md` only for runtime recipes when a policy exists | T1 | the v* skill texts that run checks, `docs/playbooks.md` | a playbook run on a sample repo plans and verifies through the engine |
+| T1b | Engine: advisory starter profile (`policies/starter.json` + check discovery, optional task pin, `profile`/`advisory` labels) and the `ci` rule field with `hostedCi` in plans and reports | T1 | `src/{policy,plan,verify,starter}.mjs`, `schemas/**`, `policies/starter.json`, operator guide | OB-13, OB-15 (engine half) |
+| T1c | Wire the playbooks to the engine: `vverify`/`vmerge`/`vsetup` use `.vstack/policy.json` + `vstack plan/verify/gate/replay` (controller-owned base) and the starter profile when not onboarded; `vmerge` waits for hosted CI only when `hostedCi` says so; `feature-map.md` kept only for runtime recipes when a policy exists | T1b | the v* skill texts that run checks, `docs/playbooks.md` | a playbook run on a sample repo plans and verifies through the engine; OB-15 (vmerge half) |
 | T2 | Packaging: npm `vstack` package, Claude Code plugin, Pi package, pinned install with integrity | T1 | packaging manifests, install script | OB-01, OB-02 |
-| T3 | Onboarding: rework `vsetup` to discover, grill, write `policy.json` + overlay, prove | T1b | `skills/vsetup/**`, onboarding helpers | OB-03, OB-04 |
-| T4 | Claude Stop hook + Pi extension (incl. porting the Pi builder-wake tests) | T2 | adapters | OB-05, OB-06 |
+| T3 | Onboarding: rework `vsetup` into `vstack onboard` to discover, grill (preset question first), write `policy.json` + overlay, prove | T1c | `skills/vsetup/**`, onboarding helpers | OB-03, OB-04, OB-14 |
+| T4 | Project-scoped Claude Stop hook, Pi extension and pre-push hook (incl. porting the Pi builder-wake tests), installed by onboarding | T2 | adapters | OB-05, OB-06, OB-16 (hooks) |
 | T5 | MCP server | T2 | `src/mcp/**` | OB-07 |
-| T6 | Learning loop: history writer, `vretro` rework, proposal PRs, loosening hold | T1b | `skills/vretro/**`, history writer | OB-08, OB-09 |
-| T7 | Release gate workflow template + CI key flow | T2 | workflow template, docs | OB-10 |
+| T6 | Learning loop: history writer, `vretro` rework, proposal PRs, loosening hold | T1c | `skills/vretro/**`, history writer | OB-08, OB-09 |
+| T7 | CI workflow template (on-demand `tier`, post-merge full tier, release gate) + CI key flow | T2 | workflow template, docs | OB-10, OB-16 (workflow) |
 | T8 | Docs + integrated acceptance (OB-12) | T3–T7 | docs | OB-12 |
 
-Ready first: T1. Then T1b and T2 in parallel; then T3, T4, T5, T6, T7; last T8.
+Ready first: T1. Then T1b and T2 in parallel; T1c after T1b; then T3, T4, T5, T6, T7; last T8.
 
-- [ ] T1 Import the v* suite
-- [ ] T1b Wire the playbooks to the engine
+- [x] T1 Import the v* suite (vocsong/vstack PR 9)
+- [ ] T1b Engine: starter profile and hosted-CI advice
+- [ ] T1c Wire the playbooks to the engine
 - [ ] T2 Packaging
 - [ ] T3 Onboarding
 - [ ] T4 Hooks
