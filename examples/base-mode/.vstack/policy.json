@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "protected": ["test/**"],
+  "rules": [],
+  "fallback": { "id": "prose", "level": "V0", "require": ["docs.quickstart"] },
+  "keys": [],
+  "checks": [
+    {
+      "id": "docs.quickstart",
+      "description": "Check that the product guide contains a Quickstart heading.",
+      "rationale": "The guide must give new users an entry point.",
+      "kinds": ["unit"],
+      "level": "V0",
+      "source": "run",
+      "argv": ["node", "--test", "--test-reporter=junit", "--test-reporter-destination={report}", "test/quickstart.mjs"],
+      "timeoutMs": 10000,
+      "report": "junit",
+      "minTests": 1,
+      "inputs": ["guide.md", "test/**"]
+    }
+  ]
+}

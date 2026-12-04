@@ -1,25 +1,22 @@
 {
   "version": 2,
-  "protected": [".github/**", "AGENTS.md"],
-  "rules": [
-    { "id": "source", "paths": ["src/**"], "level": "V1", "require": [] },
-    { "id": "auth", "paths": ["src/auth/**"], "level": "V3", "require": [] }
-  ],
-  "fallback": { "id": "default", "level": "V0", "require": [] },
+  "protected": ["test/**"],
+  "rules": [],
+  "fallback": { "id": "prose", "level": "V0", "require": ["docs.quickstart"] },
   "keys": [],
   "checks": [
     {
-      "id": "docs-check",
-      "kinds": ["lint"],
+      "id": "docs.quickstart",
+      "description": "Check that the product guide contains a Quickstart heading.",
+      "rationale": "The guide must give new users an entry point.",
+      "kinds": ["unit"],
       "level": "V0",
       "source": "run",
-      "argv": [
-        "node",
-        "-e",
-        "if (!require('node:fs').readFileSync('guide.md','utf8').includes('Quickstart')) process.exitCode = 1"
-      ],
-      "report": "exit",
-      "timeoutMs": 5000
+      "argv": ["node", "--test", "--test-reporter=junit", "--test-reporter-destination={report}", "test/quickstart.mjs"],
+      "timeoutMs": 10000,
+      "report": "junit",
+      "minTests": 1,
+      "inputs": ["guide.md", "test/**"]
     }
   ]
 }

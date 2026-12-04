@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "id": "AC-18",
+  "level": "V1",
+  "implementer": {
+    "id": "integration-fixture",
+    "family": "openai"
+  },
+  "scope": {
+    "include": [
+      "docs/GLOSSARY.md",
+      "src/main/builder-activity.ts",
+      "src/main/index.ts",
+      "src/main/process-tracker.ts",
+      "src/main/session-manager.ts",
+      "src/main/session-stream.ts",
+      "src/main/session-types.ts",
+      "src/renderer/src/components/OngoingActivityStrip.tsx",
+      "src/renderer/src/live-builders.ts",
+      "src/shared/ongoing.ts",
+      "src/shared/session-types.ts",
+      "tests/activity-tray.test.tsx",
+      "tests/builder-activity.test.ts",
+      "tests/e2e.processes.test.ts",
+      "tests/ongoing-activity-ui.test.tsx",
+      "tests/ongoing-activity.test.ts",
+      "tests/process-tracker.test.ts"
+    ]
+  },
+  "criteria": [
+    {
+      "id": "AC-18",
+      "description": "Ingest a nonempty Vitest JUnit report on a real Vocs Code commit.",
+      "checks": [
+        "offline.changed-tests"
+      ]
+    }
+  ]
+}
