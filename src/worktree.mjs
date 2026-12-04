@@ -1,12 +1,8 @@
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmdirSync, symlinkSync, unlinkSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { assertCommit, git } from './git.mjs';
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmdirSync, symlinkSync, unlinkSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+import { assertCommit, git, workspaceRoot } from './git.mjs';
 import { requireOutside, validateLiteralPath } from './policy.mjs';
-
-export function inside(root, path) {
-  const fromRoot = relative(root, path);
-  return !isAbsolute(fromRoot) && fromRoot.split(sep, 1)[0] !== '..';
-}
+import { workspacePath } from './workspace-path.mjs';
 
 export function statIfPresent(path) {
   return lstatSync(path, { throwIfNoEntry: false });
@@ -36,9 +32,11 @@ export function linkTargets(cwd, links) {
       throw new Error(`${links[i]}: duplicate or nested link directory`);
     }
   }
+  if (!links.length) return [];
+  const root = workspaceRoot(cwd);
   return links.map(path => {
-    const target = realpathSync.native(join(cwd, path));
-    if (!inside(cwd, target) || relative(cwd, target) === '' || !lstatSync(target).isDirectory()) {
+    const { actual: target, inside } = workspacePath(root, join(root, path), { allowMissing: false });
+    if (!inside || relative(root, target) === '' || !lstatSync(target).isDirectory()) {
       throw new Error(`${path}: link target must be a directory inside the workspace`);
     }
     return { path, target };

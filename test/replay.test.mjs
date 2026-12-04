@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -178,6 +178,25 @@ test('worktree cleanup appends its failure to the action error', async t => {
   });
   assert.equal(readFileSync(r.dependency, 'utf8'), 'export default 42;\n');
   assert.equal(r.git('worktree', 'list', '--porcelain').split('\n').filter(line => line.startsWith('worktree ')).length, 1);
+});
+
+test('link targets resolve through a workspace alias and must stay strictly inside', t => {
+  const root = mkdtempSync(join(tmpdir(), 's4-link-targets-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const workspace = join(root, 'repo'), alias = join(root, 'alias');
+  const deps = join(workspace, 'deps');
+  mkdirSync(deps, { recursive: true });
+  const link = (target, path) => symlinkSync(target, path, process.platform === 'win32' ? 'junction' : 'dir');
+  link(workspace, alias);
+  link(workspace, join(workspace, 'self'));
+  link(root, join(workspace, 'outside'));
+  writeFileSync(join(workspace, 'file'), 'not a directory');
+
+  assert.deepEqual(linkTargets(alias, ['deps']), [{ path: 'deps', target: realpathSync.native(deps) }]);
+  for (const path of ['self', 'outside', 'file']) {
+    assert.throws(() => linkTargets(alias, [path]), /link target must be a directory inside the workspace/);
+  }
+  assert.throws(() => linkTargets(alias, ['missing']), { code: 'ENOENT' });
 });
 
 test('macOS rejects case-variant nested links before resolving paths', () => {
