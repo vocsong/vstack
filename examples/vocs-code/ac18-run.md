@@ -2,7 +2,7 @@
 
 Trimmed run record. Tool versions: vstack `0.2.0`, Node `v22.23.5`, Git `2.50.0.windows.1`, Vitest `4.1.11` (`win32-x64`).
 
-`$SOURCE_REPO` denotes the local Vocs Code source clone. `$CLONE` is a disposable clone; `$POLICY` and `$TASK` are copies of the [policy](policy.json) and [task](task.json) outside it. Before planning, the ignored `node_modules` in `$CLONE` was junctioned to the trusted dependency directory. See the [Windows setup and cleanup](../../docs/vocs-code-integration.md#worked-port-ac-18-on-windows).
+`$SOURCE_REPO` denotes the local Vocs Code source clone. `$CLONE` is a disposable clone; `$POLICY` and `$TASK` are copies of the [policy](policy.json) and [task](task.json) outside it. `$CHECK_LOG_DIR` is the directory outside `$CLONE` where `verify` saves check logs. Before planning, the ignored `node_modules` in `$CLONE` was junctioned to the trusted dependency directory. See the [Windows setup and cleanup](../../docs/vocs-code-integration.md#worked-port-ac-18-on-windows).
 
 ```bash
 BASE=073e145c5b5ae3a30f6443a24cdfdc3c29fd9e88
