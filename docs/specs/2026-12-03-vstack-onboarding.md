@@ -65,6 +65,18 @@ the whole v* suite, project hooks and an MCP server; an onboarding grill writes 
     when red), and the release gate. Starter-profile projects get no hooks or workflow; `hostedCi` still shows
     as advice.
 
+    **T1c refinement (2026-12-04).** The engine takes its profile from the base tree: policy present
+    means `project`, no root `.vstack` entry means advisory `starter`, and an overlay without a
+    policy is `unknown` (`INVALID_POLICY`) in the helper. Record that engine gap and choose layers
+    as with no project policy. Agent runs remain advisory
+    evidence and do not replace independent verification, review or merge rules. A modern or legacy
+    repo overlay keeps its feature map, review and merge rules unchanged with the engine starter
+    (OB-11). The decision-12 playbook starter applies only with neither repo overlay nor policy:
+    existing tests only, self or same-family review allowed and recorded, and the PR always held.
+    With policy, the plan's required checks are the L0/L1 floor (add, never drop); the map supplies
+    only L2 runtime recipes, stand-ins and L3 areas. Without policy, the map and named overlay
+    check-plan and replay commands still govern, and the starter run is extra advisory evidence.
+
 Defaults (object to any):
 - Harnesses in v0.3: Claude Code and Pi. Codex, OpenCode and Cursor come later through the same
   CLI + MCP surface.
@@ -115,7 +127,7 @@ Defaults (object to any):
 | T1b | Engine: advisory starter profile (`policies/starter.json` + check discovery, optional task pin, `profile`/`advisory` labels) and the `ci` rule field with `hostedCi` in plans and reports | T1 | `src/{policy,plan,verify,starter}.mjs`, `schemas/**`, `policies/starter.json`, operator guide | OB-13, OB-15 (engine half) |
 | T1c | Wire the playbooks to the engine: `vverify`/`vmerge`/`vsetup` use `.vstack/policy.json` + `vstack plan/verify/gate/replay` (controller-owned base) and the starter profile when not onboarded; `vmerge` waits for hosted CI only when `hostedCi` says so; `feature-map.md` kept only for runtime recipes when a policy exists | T1b | the v* skill texts that run checks, `docs/playbooks.md` | a playbook run on a sample repo plans and verifies through the engine; OB-15 (vmerge half) |
 | T2 | Packaging: npm `vstack` package, Claude Code plugin, Pi package, pinned install with integrity | T1 | packaging manifests, install script | OB-01, OB-02 |
-| T3 | Onboarding: rework `vsetup` into `vstack onboard` to discover, grill (preset question first), write `policy.json` + overlay, prove | T1c | `skills/vsetup/**`, onboarding helpers | OB-03, OB-04, OB-14 |
+| T3 | Onboarding: rework `vsetup` into `vstack onboard` to discover, grill (preset question first), and prove; vsetup/onboarding writes `.vstack/policy.json` together with any `.vstack/` overlay | T1c | `skills/vsetup/**`, onboarding helpers | OB-03, OB-04, OB-14 |
 | T4 | Project-scoped Claude Stop hook, Pi extension and pre-push hook (incl. porting the Pi builder-wake tests), installed by onboarding | T2 | adapters | OB-05, OB-06, OB-16 (hooks) |
 | T5 | MCP server | T2 | `src/mcp/**` | OB-07 |
 | T6 | Learning loop: history writer, `vretro` rework, proposal PRs, loosening hold | T1c | `skills/vretro/**`, history writer | OB-08, OB-09 |
@@ -125,9 +137,9 @@ Defaults (object to any):
 Ready first: T1. Then T1b and T2 in parallel; T1c after T1b; then T3, T4, T5, T6, T7; last T8.
 
 - [x] T1 Import the v* suite (vocsong/vstack PR 9)
-- [ ] T1b Engine: starter profile and hosted-CI advice
+- [x] T1b Engine: starter profile and hosted-CI advice (vocsong/vstack PR 12)
 - [ ] T1c Wire the playbooks to the engine
-- [ ] T2 Packaging
+- [x] T2 Packaging (vocsong/vstack PR 10)
 - [ ] T3 Onboarding
 - [ ] T4 Hooks
 - [ ] T5 MCP server

@@ -35,6 +35,8 @@ CONTRIBUTING and conventions docs without an overlay), plus correctness bugs.
 
 No spec available → skip that axis and say so.
 
+In the playbook advisory starter profile, self or same-family review is allowed and recorded as such; the PR is held anyway.
+
 ## Dispatch and auth
 
 Use **Claude Code / `claude-opus-5-5` / high** for a GPT builder and **Pi /
