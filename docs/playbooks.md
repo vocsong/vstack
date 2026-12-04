@@ -36,9 +36,11 @@ Each layer adds to what came before; the later layer wins on a conflict.
 | `notes/<skill>.md` | Steps or rules added to a skill |
 | `overrides/<skill>.md` | Replacement skill body |
 
-If `~/.vstack/` is absent, use `~/.vocs/playbooks/`. If the repo's `.vstack/` contains none of the
-three overlay Markdown files or any Markdown under `formal/`, `notes/` or `overrides/`, use
-`.vocs/playbooks/` unchanged. Neither fallback mixes the old and new roots within a layer.
+If the modern root has no overlay files, use `~/.vocs/playbooks/` for the personal layer or
+`.vocs/playbooks/` for the repo layer, respectively. An overlay file is one of the three named
+root Markdown files or Markdown under `formal/`, `notes/` or `overrides/`. When both repo roots
+have overlay files, the lookup warns and selects `.vstack/`. Legacy `merge.md` holds still apply
+unless `.vstack/merge.md` exists; hold if you cannot evaluate them.
 `.vstack/policy.json` is reserved for policy; it does not count as overlay content or change
 playbook verification in T1. T1b wires the playbooks to that policy and the engine.
 
@@ -48,7 +50,10 @@ Runs, builder records, logs, evidence and verdicts live in `<main checkout>/.vst
 survive linked-worktree removal. If that path is absent and `.vocs-code/playbooks/` already exists,
 keep using the legacy directory for both new writes and existing history. Follow vcore's state
 preparation step to add the chosen path to Git's `info/exclude` before writing. Pass the chosen
-absolute path explicitly as `--state` for builder commands.
+absolute path explicitly as `--state` for builder commands. Once the modern directory exists,
+new files go there, but builder `status` and `sweep` and the `vretro` history review still read
+legacy records. A worker that cannot write to the main checkout uses its own checkout's state
+folder and reports the paths so the lead can move the files.
 
 ## Source and credits
 

@@ -33,11 +33,13 @@ When none fits, say so and work normally; note the gap in the run record so `vre
    state files live there so they survive worktree removal.
 3. **Load the overlay**, in this order, each layer adding to the one before; on a conflict the
    later layer wins: bundled skill → `~/.vstack/` (personal) → `.vstack/` in the repo. If
-   `~/.vstack/` is absent, use `~/.vocs/playbooks/` instead. If the repo's `.vstack/` has no
-   playbook overlay files, use `.vocs/playbooks/` instead, without editing it or mixing the two
-   repo layers. From the repo root, run `node <skills>/vcore/scripts/overlay.mjs` to list the
-   existing personal and repo overlay roots in order as JSON (`<skills>` is the installed skills
-   directory). Playbook overlay files are `feature-map.md`, `standards.md`, `merge.md`, Markdown under `formal/`,
+   `~/.vstack/` has no playbook overlay files, use `~/.vocs/playbooks/` instead. If the repo's
+   `.vstack/` has no playbook overlay files, use `.vocs/playbooks/` unchanged. If both repo roots
+   contain overlay files, use `.vstack/` and warn with both paths. Unless `.vstack/merge.md` exists,
+   legacy `.vocs/playbooks/merge.md` hold conditions remain in force; hold if they cannot be
+   evaluated. Do not mix the two roots for other overlay rules. From anywhere in the checkout,
+   run `node <skills>/vcore/scripts/overlay.mjs` to list the personal and repo overlay roots in
+   order as JSON and see migration warnings on stderr (`<skills>` is the installed skills directory). Playbook overlay files are `feature-map.md`, `standards.md`, `merge.md`, Markdown under `formal/`,
    `notes/<skill>.md` (extra steps or rules for one skill, applied on top of its body) and
    `overrides/<skill>.md` (replaces one skill's body entirely; keep these vcore rules unless it
    says otherwise). For `vfeature`, set `Builder: <harness> · <model> · <thinking>` in
@@ -123,8 +125,13 @@ State includes:
 `runs.jsonl`, `evidence/<branch-key>.md`, `verdicts/<branch-key>.json`, `logs/`. The branch key is
 the branch name percent-encoded: `%` → `%25`, `/` → `%2F`, `\` → `%5C` (in that order), so
 `team/x` becomes `team%2Fx`. It is the same on every shell and two branches never share a key.
-If you cannot write to the main checkout or its exclude file, report the restriction to the lead
-instead of creating a second state folder.
+Once `.vstack-state/` exists, new files go there, but read history and builder records from both
+folders. Read legacy run records first and modern records as their continuation.
+
+If the main checkout isn't writable from here (a sandboxed or worktree-isolated worker), write
+state files under `<this checkout>/.vstack-state/` instead (or `<this checkout>/.vocs-code/playbooks/`
+when the legacy rule selects it). List their paths in your report; the lead moves them into the
+main checkout.
 
 ## Run record
 

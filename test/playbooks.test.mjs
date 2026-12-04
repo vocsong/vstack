@@ -1,10 +1,18 @@
 import { fileURLToPath } from 'node:url';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
+
+// Host-specific; stays in Vocs Code:
+// - Flows page and latest history row: host docs and SKILL_PACK_VERSION.
+// - Shared glossary alignment: host standards and docs/GLOSSARY.md.
+// - Fixed final report: host AGENTS.md fields and merge.md link.
+// - Merge policy/base (host half only): host overlay and develop branch.
+// - Report-only readiness: host merge.md and its readiness helper.
+// - Trusted base planner: host feature-map.md and its planner command.
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const skillsDir = path.join(root, 'skills');
@@ -39,33 +47,12 @@ function relativeTargets(text        )           {
     .filter(Boolean);
 }
 
-describe('bundled v* playbook skills', () => {
+const hostTimeout = { timeout: 180_000 };
+
+describe('bundled v* playbook skills', hostTimeout, () => {
   test('ships exactly the agreed inventory', () => {
     assert.deepEqual(vSkills, [...PLAYBOOKS, ...BLOCKS].sort());
     assert.ok(existsSync(path.join(skillsDir, 'housekeep', 'SKILL.md')));
-  });
-
-  test('pins the playbook flows page and its latest history entry to the skill pack', () => {
-    const page = 'docs/playbook-flows.html';
-    const history = 'docs/PLAYBOOK-FLOWS.md';
-    const fix = 'Keep the upstream flows metadata and latest history row in sync with the pinned pack.';
-    const html = hostFixture[page];
-    assert.ok(html, `${page} fixture is missing. ${fix}`);
-    const version = html.match(/<meta name="vocs-skill-pack-version" content="([^"]+)"\s*\/?\s*>/)?.[1];
-    const updated = html.match(/<meta name="vocs-flow-updated" content="([^"]+)"\s*\/?\s*>/)?.[1] ?? '';
-    assert.equal(version, String(SKILL_PACK_VERSION), `Skill pack is v${SKILL_PACK_VERSION} but ${page} has version ${version ?? '(missing)'}. ${fix}`);
-    const dateFix = `Set a valid YYYY-MM-DD date in ${page}'s vocs-flow-updated meta and the first History row in ${history}.`;
-    assert.match(updated, /^\d{4}-\d{2}-\d{2}$/, dateFix);
-    const date = new Date(`${updated}T00:00:00Z`);
-    assert.equal(Number.isFinite(date.getTime()), true, dateFix);
-    assert.equal(date.toISOString().slice(0, 10), updated, dateFix);
-
-    const markdown = hostFixture[history];
-    assert.ok(markdown, `${history} fixture is missing. ${fix}`);
-    const section = markdown.split(/^## History\r?$/m)[1]?.split(/^## /m)[0];
-    const firstRow = section?.trim().split(/\r?\n/)[2];
-    const row = firstRow?.match(/^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|/);
-    assert.deepEqual(row?.slice(1), [String(SKILL_PACK_VERSION), updated], `Add or update the first History row in ${history} to match v${version} and ${updated} in ${page}.`);
   });
 
   testEach(vSkills, '%s has frontmatter every harness can load', (name) => {
@@ -213,16 +200,6 @@ describe('bundled v* playbook skills', () => {
     assert.ok((merge).includes('builders.mjs cleanup --state <state> --run <run> --slice <slice>'));
   });
 
-  test('points all phases at the same glossary as the legacy repo standards', () => {
-    const core = readFileSync(path.join(skillsDir, 'vcore', 'SKILL.md'), 'utf8');
-    const vocabulary = core.match(/^## Shared vocabulary\r?\n([\s\S]*?)(?=^## )/m)?.[1];
-    const glossary = vocabulary?.match(/`(docs\/GLOSSARY\.md)`/)?.[1];
-    assert.notEqual(glossary, undefined);
-    const targets = relativeTargets(hostFixture['standards.md']).map(target => path.resolve(overlayDir, target));
-    assert.ok(targets.includes(path.join(root, glossary)));
-    assert.match(hostFixture[glossary], /^# .*glossary/im);
-  });
-
   test('every relative reference between skills resolves', () => {
     const broken           = [];
     for (const name of vSkills) {
@@ -247,7 +224,7 @@ describe('bundled v* playbook skills', () => {
   });
 });
 
-describe('Repo overlays', () => {
+describe('Repo overlays', hostTimeout, () => {
   test('fills the slots the playbooks read', () => {
     for (const file of ['feature-map.md', 'standards.md', 'merge.md']) {
       assert.equal(existsSync(path.join(overlayDir, file)), true, file);
@@ -264,123 +241,41 @@ describe('Repo overlays', () => {
     assert.deepEqual(broken, []);
   });
 
-  test('uses the repo’s fixed final report instead of defining another one', () => {
-    const agents = hostFixture['AGENTS.md'].replace(/\r\n/g, '\n');
-    const report = /^## Report tight\n([\s\S]*?)(?=^## )/m.exec(agents)?.[1] ?? '';
-    const fields = [...report.matchAll(/^- \*\*([^*]+)\*\* —/gm)].map((match) => match[1]);
-    assert.deepEqual(fields, ['Task', 'Done', 'Files', 'Verification', 'PR', 'Notes']);
-    assert.ok((hostFixture['merge.md']).includes('../../AGENTS.md#report-tight'));
-  });
-
-  test('declares a merge policy and the correct base for each repo', () => {
-    const merge = hostFixture['merge.md'];
-    assert.match(merge, /^## Policy: (auto|hold)$/m);
-    assert.ok(merge.includes('**Base branch:** `develop`'));
+  test('declares a merge policy and the correct base for vstack', () => {
     const ours = readFileSync(path.join(overlayDir, 'merge.md'), 'utf8');
     assert.match(ours, /^## Policy: (auto|hold)\r?$/m);
     assert.ok(ours.includes('Base branch: `main`'));
   });
-
-  test('reports readiness without making the helper the only merge path', () => {
-    const merge = hostFixture['merge.md'].replace(/\s+/g, ' ');
-    assert.match(merge, /report-only pilot.*pr-readiness\.mjs check.*Verification/);
-    assert.match(merge, /NOT READY.*resolve or explain.*not an automatic block/);
-    assert.ok((merge).includes('--match-head-commit <sha> --subject "<conventional title>"'));
-    assert.match(merge, /pr-readiness\.mjs merge.*is not required/);
-  });
-
-  test('shows how to run the trusted base planner', () => {
-    const map = hostFixture['feature-map.md'];
-    assert.ok((map).includes('git show <base>:scripts/check-plan.mjs > <tmp>/check-plan.mjs'));
-    assert.ok((map).includes('node <tmp>/check-plan.mjs --repo . --base <sha> --candidate <sha>'));
-  });
 });
 
-function testEach(rows, title, fn) {
+function testEach(rows, title, options, fn) {
+  if (typeof options === 'function') [options, fn] = [hostTimeout, options];
   for (const row of rows) {
     const args = Array.isArray(row) ? row : [row];
     let i = 0;
     const name = title.replace(/%s|\$(\w+)/g, (_, key) => key ? row[key] : args[i++]);
-    test(name, () => fn(...args));
+    test(name, options, () => fn(...args));
   }
 }
 
+test('frontmatter parser rejects body delimiters and exposes quoted scalars', () => {
+  assert.deepEqual(parseFrontmatter('# Body\n---\nname: example\n---\n'), {});
+  const text = '---\r\nname: \'example\'\r\ndescription: "Quoted scalar"\r\n---\r\n';
+  assert.deepEqual(parseFrontmatter(text), { name: 'example', description: 'Quoted scalar' });
+  assert.notEqual(text.match(/^description: (.*)$/m)?.[1], parseFrontmatter(text).description);
+});
+
 // The pinned host uses plain frontmatter scalars; no host loader or YAML dependency is shipped.
 function parseFrontmatter(text) {
-  const block = /^---\r?\n([\s\S]*?)^---\r?$/m.exec(text)?.[1] ?? '';
-  return Object.fromEntries(Array.from(block.matchAll(/^(\w+):[ \t]*(.*?)\r?$/gm),
-    ([, key, value]) => [key, value.trim()]));
+  const block = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---(?:[ \t]*\r?\n|$)/.exec(text.replace(/^\uFEFF/, ''))?.[1] ?? '';
+  return Object.fromEntries(Array.from(block.matchAll(/^([A-Za-z][\w-]*):[ \t]*(.*?)\r?$/gm),
+    ([, key, value]) => [key, value.trim().replace(/^(['"])(.*)\1$/, '$2')]));
 }
-
-// Excerpts of host artifacts at a51e57f, for assertions that don't apply to vstack's own overlay.
-const SKILL_PACK_VERSION = 14;
-const hostFixture = {
-  "docs/playbook-flows.html": "<meta name=\"vocs-skill-pack-version\" content=\"14\">\n" +
-    "<meta name=\"vocs-flow-updated\" content=\"2026-12-03\">",
-  "docs/PLAYBOOK-FLOWS.md": "## History\n" +
-    "\n" +
-    "| Version | Updated | Flow changes |\n" +
-    "| --- | --- | --- |\n" +
-    "| 14 | 2026-12-03 | Only the lead writes `runs.jsonl`. Pi builders stream with `--mode json`; new descendant processes count as builder activity; stop kills the whole live tree; held runs keep worktrees through sweep. Review rounds 2+ are scoped to prior findings and the changed hunks. |",
-  "standards.md": "Use the [Vocs Code glossary](../../docs/GLOSSARY.md) to align terminology across phases. It defines",
-  "docs/GLOSSARY.md": "# Vocs Code glossary",
-  "AGENTS.md": "## Report tight\n" +
-    "\n" +
-    "Use this fixed order in every final task report and PR description, even for read-only work or when no skill loads. Use bullets, not process narration. Skill results feed the relevant field; don't send a second final report. Intermediate questions and artifacts keep their own format.\n" +
-    "\n" +
-    "- **Task** — One line stating what was asked.\n" +
-    "- **Done** — Outcomes and decisions, with reasons where useful; say what remains if incomplete.\n" +
-    "- **Files** — Changed files grouped by purpose, or `None`.\n" +
-    "- **Verification** — Exact checks and results, including anything required but not run and why. For read-only work, cite what you checked, or say `Not applicable` if there was nothing to verify.\n" +
-    "- **PR** — Actual status and link; if left open, say why. Use `None` if no PR exists.\n" +
-    "- **Notes** — Out-of-scope findings or follow-ups; omit if empty.\n" +
-    "\n" +
-    "Label GitHub links with the repo, destination type, and identifier so readers can tell where they go without clicking (for example, `VocsCode · Actions run 12345`). Use `#` followed by digits in GitHub text only for an intended issue or PR reference.\n" +
-    "\n" +
-    "## End excerpt",
-  "merge.md": "# Merge policy — Vocs Code\n" +
-    "\n" +
-    "- **Base branch:** `develop` for ordinary integration PRs; use your own agent branch (`<agent>/<slug>`).\n" +
-    "- **Before push:** Apply the [local lint requirement](../../docs/TESTING.md#verification-tiers),\n" +
-    "  including for follow-up fixes.\n" +
-    "- **Title:** Follow the [Conventional Commits rules](../../docs/RELEASING.md#conventions-that-feed-the-bot).\n" +
-    "- **PR body:** Follow [Report tight](../../AGENTS.md#report-tight); put the verdict line and\n" +
-    "  evidence in **Verification**. If required proof is missing, open or keep the PR as a draft\n" +
-    "  (`gh pr create --draft`); mark it ready only after verifying the final patch, except for checks\n" +
-    "  covered by a valid [owner waiver](../../docs/RELEASING.md#owner-waiver-for-manual-live-checks).\n" +
-    "  Keep `INCONCLUSIVE` and link the waiver comment in **Verification**.\n" +
-    "- **Readiness (report-only pilot):** Before merging, run `node scripts/pr-readiness.mjs check` (see\n" +
-    "  the [header](../../scripts/pr-readiness.mjs) for inputs) and put its result line in the PR's\n" +
-    "  **Verification**. `NOT READY` is a finding to resolve or explain, not an automatic block.\n" +
-    "  Readiness does not change branch protection or substitute for human approvals, review, or required\n" +
-    "  GitHub checks.\n" +
-    "- **Method:** Follow RELEASING.md's head-matched squash after meeting the integration PR rules below:\n" +
-    "  `gh pr merge <n> --squash --match-head-commit <sha> --subject \"<conventional title>\"`, using the\n" +
-    "  reviewed head that meets those rules. The `node scripts/pr-readiness.mjs merge` helper with\n" +
-    "  `--expect-head <sha>` is not required and still refuses `NOT READY`. With a valid waiver, use the\n" +
-    "  regular head-matched squash above once all other gates are met. From a worktree, delete the remote branch\n" +
-    "  separately after confirming the merge.\n" +
-    "\n" +
-    "## Policy: auto\n" +
-    "\n" +
-    "Follow the [integration PR rules](../../docs/RELEASING.md#merging-integration-prs), including human\n" +
-    "holds and the CI recovery loop. Apply `vmerge`'s verdict and review checks as evidence for that\n" +
-    "policy; re-enter verification and review for CI fixes, then return to the check watch on the new head.\n" +
-    "For this repo, a valid owner waiver overrides `vmerge`'s `INCONCLUSIVE` hold only for the named\n" +
-    "manual live checks. The verdict stays `INCONCLUSIVE`; the remaining evidence, review, and waiver\n" +
-    "must all apply to the PR head being merged.\n" +
-    "\n" +
-    "Ship, release-bot, and sync-back PRs are outside `vmerge`; follow\n" +
-    "[Shipping a release](../../docs/RELEASING.md#shipping-a-release).\n" +
-    "",
-  "feature-map.md": "  git show <base>:scripts/check-plan.mjs > <tmp>/check-plan.mjs &&\n" +
-    "    node <tmp>/check-plan.mjs --repo . --base <sha> --candidate <sha>",
-};
 
 const layoutScript = fileURLToPath(new URL('../skills/vcore/scripts/overlay.mjs', import.meta.url));
 
 test('OB-11 keeps a legacy repo overlay until a real modern overlay file appears', (t) => {
-  const root = mkdtempSync(path.join(tmpdir(), 'playbook overlay '));
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'playbook overlay ')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = path.join(root, 'repo');
   const home = path.join(root, 'home');
@@ -401,17 +296,78 @@ test('OB-11 keeps a legacy repo overlay until a real modern overlay file appears
     return JSON.parse(result.stdout);
   };
   put(legacyHome, 'standards.md', 'personal standards');
-  for (const file of ['standards.md', 'feature-map.md', 'merge.md']) put(legacyRepo, file, hostFixture[file]);
+  const files = { 'standards.md': '# Standards', 'feature-map.md': '# Feature map', 'merge.md': '## Policy: hold' };
+  for (const [file, content] of Object.entries(files)) put(legacyRepo, file, content);
   assert.deepEqual(layers(), [legacyHome, legacyRepo]);
   const [personal, project] = layers();
   assert.equal(readFileSync(path.join(personal, 'standards.md'), 'utf8'), 'personal standards');
-  for (const file of ['standards.md', 'feature-map.md', 'merge.md']) {
-    assert.equal(readFileSync(path.join(project, file), 'utf8'), hostFixture[file]);
+  for (const [file, content] of Object.entries(files)) {
+    assert.equal(readFileSync(path.join(project, file), 'utf8'), content);
   }
-  mkdirSync(modernHome);
   put(modernRepo, 'policy.json', '{}');
   put(modernRepo, 'notes/.gitkeep', '');
-  assert.deepEqual(layers(), [modernHome, legacyRepo]);
+  assert.deepEqual(layers(), [legacyHome, legacyRepo]);
+  put(modernHome, 'notes/vcore.md', 'modern personal');
   put(modernRepo, 'formal/nested/check.md', 'modern check');
   assert.deepEqual(layers(), [modernHome, modernRepo]);
+});
+
+function overlayFixture(t) {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'overlay migration ')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = path.join(root, 'home');
+  mkdirSync(home);
+  const repo = path.join(root, 'repo');
+  mkdirSync(repo);
+  const put = (base, file, text) => {
+    const target = path.join(base, file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, text);
+  };
+  const lookup = (cwd = repo) => {
+    const result = spawnSync(process.execPath, [layoutScript], {
+      cwd, env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+    return { layers: JSON.parse(result.stdout), warning: result.stderr };
+  };
+  return { home, repo, put, lookup };
+}
+
+test('overlay lookup finds the Git root from a subfolder', (t) => {
+  const { repo, put, lookup } = overlayFixture(t);
+  const result = spawnSync('git', ['init', '-b', 'main'], { cwd: repo, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+  put(repo, '.vstack/standards.md', 'repo standards');
+  put(repo, 'nested/.vstack/standards.md', 'not the repo overlay');
+  assert.deepEqual(lookup(path.join(repo, 'nested')).layers, [path.join(repo, '.vstack')]);
+});
+
+test('overlay lookup keeps legacy personal rules when modern personal is empty', (t) => {
+  const { home, put, lookup } = overlayFixture(t);
+  put(home, '.vocs/playbooks/standards.md', 'personal standards');
+  mkdirSync(path.join(home, '.vstack'));
+  assert.deepEqual(lookup().layers, [path.join(home, '.vocs', 'playbooks')]);
+  put(home, '.vstack/notes/vcore.md', 'modern personal');
+  assert.deepEqual(lookup().layers, [path.join(home, '.vstack')]);
+});
+
+test('overlay lookup warns about competing repo roots and preserves legacy merge holds', (t) => {
+  const { repo, put, lookup } = overlayFixture(t);
+  const modern = path.join(repo, '.vstack');
+  const legacy = path.join(repo, '.vocs', 'playbooks');
+  put(legacy, 'merge.md', '## Policy: hold');
+  put(modern, 'standards.md', 'modern standards');
+  const before = lookup();
+  assert.deepEqual(before.layers, [modern]);
+  assert.ok(before.warning.includes(modern));
+  assert.ok(before.warning.includes(legacy));
+  assert.ok(before.warning.includes(path.join(legacy, 'merge.md')));
+  assert.match(before.warning, /hold if it cannot be evaluated/i);
+  put(modern, 'merge.md', '## Policy: auto');
+  const after = lookup();
+  assert.deepEqual(after.layers, [modern]);
+  assert.ok(after.warning.includes(modern));
+  assert.ok(after.warning.includes(legacy));
+  assert.doesNotMatch(after.warning, /hold if it cannot be evaluated/i);
 });

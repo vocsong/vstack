@@ -1,6 +1,6 @@
 ---
 name: vsetup
-description: Sets up or refreshes a repo's .vocs/playbooks overlay for the v* playbooks - reads the repo, grills the owner only on real decisions, writes the feature map, standards and merge policy, and proves the map by running it. Use in a repo with no overlay, or to update one that drifted.
+description: Sets up or refreshes a repo's .vstack/ overlay for the v* playbooks - reads the repo, grills the owner only on real decisions, writes the feature map, standards and merge policy, and proves the map by running it. Use in a repo with no overlay, or to update one that drifted.
 disable-model-invocation: true
 ---
 

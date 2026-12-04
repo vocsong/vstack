@@ -29,6 +29,8 @@ Apply the overlay rules in `../vcore/SKILL.md` (including `notes/vmerge.md`).
 
 Read the overlay's `merge.md`: base branch, branch naming, commit and PR title rules, PR body
 format, merge method, the conditions that always **hold for a human**, and post-merge steps.
+If overlay lookup warns that legacy merge holds still apply, also read the named legacy `merge.md`
+for holds. A satisfied legacy hold, or one you cannot evaluate, blocks automatic merge.
 
 **No `merge.md` → hold:** open the PR, write the run record's end line (`"outcome":"held"`) and
 stop; never merge on bundled defaults.

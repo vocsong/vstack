@@ -13,6 +13,7 @@ let root        ;
 let repo        ;
 let state        ;
 const run = 'current';
+const hostTimeout = { timeout: 180_000 };
 const old = new Date(Date.now() - 20 * 86_400_000);
 
 function execute(command        , args          , cwd = repo) {
@@ -56,7 +57,7 @@ function tree(id        , tracked = true) {
 }
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), 'builder cleanup '));
+  root = realpathSync(mkdtempSync(path.join(tmpdir(), 'builder cleanup ')));
   repo = path.join(root, 'repo');
   mkdirSync(repo);
   state = path.join(repo, '.vocs-code', 'playbooks');
@@ -78,7 +79,7 @@ function shortTempRoot() {
   return shortRoot;
 }
 
-test('removes a registered worktree recorded through a real 8.3 temp path', { skip: !(process.platform === 'win32') }, () => {
+test('removes a registered worktree recorded through a real 8.3 temp path', { ...hostTimeout, skip: !isWin }, () => {
   const longDir = tree('short-name', false);
   const shortDir = path.join(shortTempRoot(), 'short-name');
   assert.equal(existsSync(shortDir), true);
@@ -88,7 +89,7 @@ test('removes a registered worktree recorded through a real 8.3 temp path', { sk
   assert.equal(existsSync(longDir), false);
 });
 
-test('keeps a worktree and log that another run references through a short path', { skip: !(process.platform === 'win32') }, () => {
+test('keeps a worktree and log that another run references through a short path', { ...hostTimeout, skip: !isWin }, () => {
   const worktree = tree('shared', false);
   const { log } = record('shared', worktree, run, old);
   const shortRoot = shortTempRoot();
@@ -103,7 +104,7 @@ test('keeps a worktree and log that another run references through a short path'
   assert.deepEqual([worktree, log].map(existsSync), [true, true]);
 });
 
-test('removes only safe run worktrees, without following ignored links or removing nested repositories', () => {
+test('removes only safe run worktrees, without following ignored links or removing nested repositories', hostTimeout, () => {
   const merged = tree('merged');
   const dirty = tree('dirty');
   const unpushed = tree('unpushed');
@@ -134,7 +135,7 @@ test('removes only safe run worktrees, without following ignored links or removi
   assert.equal(readFileSync(path.join(target, 'keep'), 'utf8'), 'keep');
 });
 
-testEach(['stop', 'cleanup'], '%s leaves an unrelated process that mentions the worktree alone', async (action) => {
+testEach(['stop', 'cleanup'], '%s leaves an unrelated process that mentions the worktree alone', { timeout: 20_000 }, async (action) => {
   const dir = tree('unrelated-process');
   const { dir: runDir } = record('unrelated-process', dir);
   const file = path.join(runDir, 'unrelated-process.json');
@@ -157,9 +158,9 @@ testEach(['stop', 'cleanup'], '%s leaves an unrelated process that mentions the 
     child.kill();
     await exited;
   }
-}, 20_000);
+});
 
-test('cleanup reports the actual outcome of a Windows file lock even after release', { skip: !(isWin) }, async () => {
+test('cleanup reports the actual outcome of a Windows file lock even after release', { timeout: 25_000, skip: !(isWin) }, async () => {
   const dir = tree('locked');
   const report = `partially removed (files in use): ${dir} — delete the remaining files by hand`;
   let registered = false;
@@ -205,9 +206,9 @@ test('cleanup reports the actual outcome of a Windows file lock even after relea
     assert.equal(existsSync(path.join(dir, '.gitignore')), true);
     assert.equal((readStatus())['leftover'], dir);
   }
-}, 25_000);
+});
 
-test('sweep lists a leftover without deleting it or pruning the expired run record', () => {
+test('sweep lists a leftover without deleting it or pruning the expired run record', hostTimeout, () => {
   const leftover = path.join(root, 'leftover');
   mkdirSync(leftover);
   writeFileSync(path.join(leftover, 'keep'), 'remaining files');
@@ -322,7 +323,7 @@ testEach([
   assert.ok((result.stdout).includes(`Kept branch ${branch}:`));
 });
 
-test('sweeps older runs only and prunes only expired records and their logs', () => {
+test('sweeps older runs only and prunes only expired records and their logs', hostTimeout, () => {
   const stale = record('stale', path.join(root, 'gone'), 'old-run', old);
   const recent = record('recent', path.join(root, 'gone'), 'recent-run', new Date(Date.now() - 1000));
   const active = record('active', path.join(root, 'gone'));
@@ -384,7 +385,7 @@ testEach(['match', 'wrong-base', 'fork', 'later-commit', 'missing', 'failure', '
   }
 });
 
-testEach(['active', 'unknown'], 'sweep leaves a live builder in a %s run alone, and cleans it after that run ends', (scenario) => {
+testEach(['active', 'unknown'], 'sweep leaves a live builder in a %s run alone, and cleans it after that run ends', { timeout: 25_000 }, (scenario) => {
   const dir = tree('running', false);
   const brief = path.join(root, 'brief.txt');
   const log = path.join(state, 'logs', 'running.log');
@@ -414,9 +415,9 @@ testEach(['active', 'unknown'], 'sweep leaves a live builder in a %s run alone, 
   } finally {
     if (existsSync(file)) spawnSync(process.execPath, [script, 'stop', ...args, '--id', 'running'], { windowsHide: true });
   }
-}, 25_000);
+});
 
-test('sweep keeps a held run\'s clean, pushed worktree until a later end line resolves the run', () => {
+test('sweep keeps a held run\'s clean, pushed worktree until a later end line resolves the run', hostTimeout, () => {
   const dir = path.join(root, 'held');
   git('worktree', 'add', '-b', 'builder/held', dir, 'main');
   record('held', dir, 'held-run', old);
@@ -437,7 +438,7 @@ test('sweep keeps a held run\'s clean, pushed worktree until a later end line re
   assert.equal(existsSync(dir), false);
 });
 
-test('preserves expired run records for both a kept worktree and a kept branch', () => {
+test('preserves expired run records for both a kept worktree and a kept branch', hostTimeout, () => {
   for (const id of ['dirty', 'branch-only']) {
     const dir = tree(id, false);
     const { dir: runDir } = record(id, dir, `${id}-run`, old);
@@ -456,7 +457,7 @@ testEach(['cleanup', 'sweep'], '%s exits 1 for a fatal command error', (action) 
   assert.equal(result.status, 1);
 });
 
-test('exits 1 for item errors but still processes other items', () => {
+test('exits 1 for item errors but still processes other items', hostTimeout, () => {
   const good = tree('good');
   const bad = record('bad', path.join(root, 'gone'));
   writeFileSync(path.join(bad.dir, 'bad.json'), '{');
@@ -466,14 +467,63 @@ test('exits 1 for item errors but still processes other items', () => {
   assert.equal(result.status, 1);
 });
 
-function testEach(rows, title, fn) {
+function testEach(rows, title, options, fn) {
+  if (typeof options === 'function') [options, fn] = [hostTimeout, options];
   for (const row of rows) {
     const args = Array.isArray(row) ? row : [row];
     let i = 0;
     const name = title.replace(/%s|\$(\w+)/g, (_, key) => key ? row[key] : args[i++]);
-    test(name, () => fn(...args));
+    test(name, options, () => fn(...args));
   }
 }
+
+test('status lists legacy and modern records after the state switch', () => {
+  record('legacy', path.join(root, 'gone'));
+  state = path.join(repo, '.vstack-state');
+  record('modern', path.join(root, 'gone'));
+  const output = cleanup('status');
+  assert.match(output, /legacy\s+done/);
+  assert.match(output, /modern\s+done/);
+});
+
+test('sweep honors legacy holds and sweeps legacy records after the state switch', () => {
+  const worktree = tree('legacy', false);
+  const { dir, log } = record('legacy', worktree, 'old-run', old);
+  writeFileSync(path.join(state, 'runs.jsonl'), ['started', 'held'].map(outcome =>
+    JSON.stringify({ run: 'old-run', outcome, ts: old.toISOString() })).join('\n') + '\n');
+  state = path.join(repo, '.vstack-state');
+  mkdirSync(state);
+  assert.match(cleanup('sweep'), /Kept run old-run: run is held/);
+  assert.equal(existsSync(worktree), true);
+  writeFileSync(path.join(state, 'runs.jsonl'), JSON.stringify({ run: 'old-run', outcome: 'merged', ts: new Date().toISOString() }) + '\n');
+  const gh = path.join(root, 'no-open-prs.cjs');
+  writeFileSync(gh, 'console.log("[]")');
+  const result = invoke('sweep', [], gh);
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+  assert.match(result.stdout, /Removed worktree.*legacy/);
+  assert.match(result.stdout, /Removed run.*old-run/);
+  assert.deepEqual([worktree, dir, log].map(existsSync), [false, false, false]);
+});
+
+test('builders start appends modern state to the common Git exclude', () => {
+  const worktree = tree('exclude', false);
+  state = path.join(repo, '.vstack-state');
+  const exclude = path.join(repo, '.git', 'info', 'exclude');
+  writeFileSync(exclude, '# retain this');
+  const brief = path.join(root, 'brief.txt');
+  writeFileSync(brief, 'test');
+  try {
+    const result = invoke('start', ['--id', 'exclude', '--slice', 'S1', '--base', 'main', '--worktree', worktree,
+      '--branch', 'builder/exclude', '--brief', brief, '--log', path.join(state, 'logs', 'exclude.log'),
+      '--harness', 'fake', '--model', 'm', '--thinking', 'low', '--estimate', '8', '--', process.execPath,
+      '-e', 'setInterval(() => {}, 1000)']);
+    assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+    assert.equal(readFileSync(exclude, 'utf8'), '# retain this\n.vstack-state/\n');
+    assert.equal(git('check-ignore', '.vstack-state/').trim(), '.vstack-state/');
+  } finally {
+    if (existsSync(path.join(state, 'builders', run, 'exclude.json'))) cleanup('stop', '--id', 'exclude');
+  }
+});
 
 const stateScript = fileURLToPath(new URL('../skills/vcore/scripts/state.mjs', import.meta.url));
 

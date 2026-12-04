@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,6 +15,10 @@ let state        ;
 let brief        ;
 let cliNodeArgs          ;
 const run = 'test-run';
+const hostTimeout = { timeout: 180_000 };
+const pick = (record, keys) => Object.fromEntries(keys.map(key => [key, record[key]]));
+const exactChild = (child, pid) => typeof pid === 'number' && typeof child.startTime === 'string' &&
+  isDeepStrictEqual(child, { pid, startTime: child.startTime });
 
 function invoke(subcommand        , ...args          ) {
   return spawnSync(process.execPath, [...cliNodeArgs, script, subcommand, '--state', state, '--run', run, ...args], {
@@ -65,7 +70,7 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-test('starts detached, publishes the record before executing and sends the brief and both output streams', async () => {
+test('starts detached, publishes the record before executing and sends the brief and both output streams', hostTimeout, async () => {
   const log = start('done', `const fs = require('node:fs');
     const path = process.env.VOCS_BUILDER_STATUS;
     const input = fs.readFileSync(0, 'utf8');
@@ -74,8 +79,9 @@ test('starts detached, publishes the record before executing and sends the brief
     fs.writeFileSync(path + '.tmp', JSON.stringify({...record, status: 'done', summary: input}));
     fs.renameSync(path + '.tmp', path);`);
   const record = read('done');
-  assert.partialDeepStrictEqual(record, { id: 'done', slice: 'S2', branch: 'builder/test', harness: 'fake',
-    model: 'test', thinking: 'low', worktree: root, estimateMinutes: 8, log });
+  const expected = { id: 'done', slice: 'S2', branch: 'builder/test', harness: 'fake',
+    model: 'test', thinking: 'low', worktree: root, estimateMinutes: 8, log };
+  assert.deepStrictEqual(pick(record, Object.keys(expected)), expected);
   assert.equal(typeof record.pid, 'number');
   assert.equal(typeof record.processStartTime, 'string');
   assert.equal(typeof record.startedAt, 'string');
@@ -83,11 +89,11 @@ test('starts detached, publishes the record before executing and sends the brief
   assert.equal(Number.isFinite(record.processStartedAt), true);
   // Linux boot time and POSIX ps have only second precision.
   assert.ok(Math.abs(record.processStartedAt - Date.parse(record.startedAt)) < 2000);
-  await retry(() => assert.partialDeepStrictEqual(read('done'), { status: 'done', summary: 'build this' }), 4000);
+  await retry(() => assert.deepStrictEqual(pick(read('done'), ['status', 'summary']), { status: 'done', summary: 'build this' }), 4000);
   assert.match(readFileSync(log, 'utf8'), /build this\r?\nstderr marker/);
 });
 
-test('records the POSIX supervisor creation time as epoch milliseconds and preserves it on settle and watch', () => {
+test('records the POSIX supervisor creation time as epoch milliseconds and preserves it on settle and watch', hostTimeout, () => {
   stubEnv('TZ', 'America/New_York');
   const localStart = 'Tue Dec  1 12:34:56 2026';
   const processStartedAt = Date.UTC(2026, 11, 1, 17, 34, 56);
@@ -111,10 +117,10 @@ test('records the POSIX supervisor creation time as epoch milliseconds and prese
   assert.match(cli('status'), /dead\s+failed/);
   assert.equal((read('dead'))['processStartedAt'], processStartedAt);
   assert.equal(cli('watch'), 'all settled');
-  assert.partialDeepStrictEqual(read('dead'), { watchReportedStatus: 'failed', processStartedAt });
+  assert.deepStrictEqual(pick(read('dead'), ['watchReportedStatus', 'processStartedAt']), { watchReportedStatus: 'failed', processStartedAt });
 });
 
-test('converts Windows UTC DateTime ticks to exact epoch milliseconds', () => {
+test('converts Windows UTC DateTime ticks to exact epoch milliseconds', hostTimeout, () => {
   // One tick before an exact millisecond boundary, above Number's safe integer range.
   const ticks = '639317432961239999';
   const preload = path.join(root, 'windows-clock-fixture.cjs');
@@ -131,7 +137,7 @@ test('converts Windows UTC DateTime ticks to exact epoch milliseconds', () => {
   `);
   cliNodeArgs = ['--require', preload];
   start('dead', '');
-  assert.partialDeepStrictEqual(read('dead'), { processStartTime: `windows:${ticks}`, processStartedAt: 1796146496123 });
+  assert.deepStrictEqual(pick(read('dead'), ['processStartTime', 'processStartedAt']), { processStartTime: `windows:${ticks}`, processStartedAt: 1796146496123 });
 });
 
 testEach([
@@ -182,7 +188,7 @@ testEach([
   { label: '200-character', env: 'a' + '_'.repeat(199), session: 'a' + '_'.repeat(199) },
   { label: '201-character', env: 'a' + '_'.repeat(200), session: undefined },
   { label: 'leading underscore', env: '_lead', session: undefined }
-], 'records Lead attribution with a $label session id and preserves it on settle', async ({ env, session }) => {
+], 'records Lead attribution with a $label session id and preserves it on settle', { timeout: 10_000 }, async ({ env, session }) => {
   stubEnv('VOCS_CODE_SESSION_ID', env);
   const log = start('dead', `console.log(process.env.VOCS_CODE_SESSION_ID ?? 'no Lead session')`);
   function expectAttribution() {
@@ -200,9 +206,9 @@ testEach([
   assert.equal(cli('watch'), 'all settled');
   assert.equal((read('dead'))['watchReportedStatus'], 'failed');
   expectAttribution();
-}, 10_000);
+});
 
-test('counts a new live descendant as activity for a silent log, but still stalls once processes stop changing', async () => {
+test('counts a new live descendant as activity for a silent log, but still stalls once processes stop changing', { timeout: 15_000 }, async () => {
   const trigger = path.join(root, 'spawn');
   const pidFile = path.join(root, 'worker.pid');
   const log = start('hang', `const { spawn } = require('node:child_process'); const fs = require('node:fs');
@@ -219,14 +225,15 @@ test('counts a new live descendant as activity for a silent log, but still stall
   assert.match(cli('status'), /hang\s+running/);
   assert.equal(readFileSync(log, 'utf8'), '');
   assert.ok(Date.parse(read('hang').logGrewAt) > quiet.getTime() + 15 * 60_000);
-  assert.ok(read('hang').children.some(({ pid, startTime }) => pid === Number(readFileSync(pidFile, 'utf8')) && typeof startTime === 'string'));
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  assert.ok(read('hang').children.find(child => exactChild(child, pid)), `Missing exact child record for PID ${pid}`);
 
   amend('hang', { logGrewAt: quiet.toISOString() });
   assert.match(cli('status'), /hang\s+stalled/);
   assert.ok((read('hang').summary).includes('15 minutes'));
-}, 15_000);
+});
 
-testEach(['quiet', 'estimate'], 'stalls a live builder at the %s threshold', (reason) => {
+testEach(['quiet', 'estimate'], 'stalls a live builder at the %s threshold', { timeout: 10_000 }, (reason) => {
   const log = start('hang', 'setInterval(() => {}, 1000)');
   // Record the harness process first, so the stall check sees no new descendants.
   assert.match(cli('status'), /hang\s+running/);
@@ -236,9 +243,9 @@ testEach(['quiet', 'estimate'], 'stalls a live builder at the %s threshold', (re
   assert.match(cli('status'), /hang\s+stalled/);
   assert.ok((read('hang').summary).includes(reason === 'quiet' ? '15 minutes' : 'twice its estimate'));
   assert.equal(read('hang').watchReportedStatus, 'stalled');
-}, 10_000);
+});
 
-test('does not stop a reused PID and can still stop the original tree using a legacy record', () => {
+test('does not stop a reused PID and can still stop the original tree using a legacy record', { timeout: 12_000 }, () => {
   start('hang', 'setInterval(() => {}, 1000)');
   amend('hang', { leadSession: undefined, leadCwd: undefined, processStartedAt: undefined });
   const { processStartTime } = read('hang');
@@ -253,9 +260,9 @@ test('does not stop a reused PID and can still stop the original tree using a le
   assert.ok((cli('stop', '--id', 'hang')).includes('stopped'));
   assert.equal(read('hang').status, 'stopped');
   assert.equal(cli('watch'), 'all settled');
-}, 12_000);
+});
 
-test('watches the first transition, using the minimum estimate then clamping the poll interval', async () => {
+test('watches the first transition, using the minimum estimate then clamping the poll interval', { timeout: 15_000 }, async () => {
   const trigger = path.join(root, 'finish');
   start('done', `const fs = require('node:fs'); const file = process.env.VOCS_BUILDER_STATUS;
     const poll = setInterval(() => { if (!fs.existsSync(${JSON.stringify(trigger)})) return;
@@ -285,21 +292,21 @@ test('watches the first transition, using the minimum estimate then clamping the
       assert.match(quickOutput, /done\s+done/);
       assert.doesNotMatch(quickOutput, /next\s+running/);
       assert.equal(read('next').status, 'running');
-      assert.ok(read('next').children.some(({ pid, startTime }) => typeof pid === 'number' && typeof startTime === 'string'));
+      assert.ok(read('next').children.find(child => exactChild(child, child.pid)), 'Missing an exact child record');
     } finally { quick.kill(); }
     assert.equal(errors, '');
   } finally { watcher.kill(); }
-}, 15_000);
+});
 
-test('caps watch at twice the largest estimate even when the poll interval is much longer', () => {
+test('caps watch at twice the largest estimate even when the poll interval is much longer', { timeout: 16_000 }, () => {
   start('hang', 'setInterval(() => {}, 1000)', '0.03');
   assert.match(cli('watch', '--interval-min', '5'), /hang\s+stalled/);
   const next = cli('watch');
   assert.ok((next).includes('Watch limit reached'));
   assert.doesNotMatch(next, /all settled|hang\s+stalled/);
-}, 16_000);
+});
 
-testEach(['done', 'failed'], 'reports stalled once and tracks the live builder until %s', async (outcome) => {
+testEach(['done', 'failed'], 'reports stalled once and tracks the live builder until %s', { timeout: 16_000 }, async (outcome) => {
   const trigger = path.join(root, 'finish');
   start('hang', `const fs = require('node:fs'); const file = process.env.VOCS_BUILDER_STATUS;
     const poll = setInterval(() => { if (!fs.existsSync(${JSON.stringify(trigger)})) return;
@@ -326,9 +333,9 @@ testEach(['done', 'failed'], 'reports stalled once and tracks the live builder u
     assert.doesNotMatch(output, /hang\s+stalled|all settled/);
     assert.equal(cli('watch'), 'all settled');
   } finally { watcher.kill(); }
-}, 16_000);
+});
 
-testEach(['stop', 'cleanup'], '%s stops only recorded children with matching start times after the supervisor exits', async (action) => {
+testEach(['stop', 'cleanup'], '%s stops only recorded children with matching start times after the supervisor exits', { timeout: 30_000 }, async (action) => {
   const trigger = path.join(root, 'finish');
   const pidFile = path.join(root, 'children.json');
   start('dead', `const { spawn } = require('node:child_process');
@@ -364,7 +371,10 @@ testEach(['stop', 'cleanup'], '%s stops only recorded children with matching sta
     assert.ok(matching > 1);
     assert.ok(reused > 1);
     assert.match(cli('status'), /dead\s+running/);
-    assert.ok(children.every(pid => read('dead').children.some(child => child.pid === pid && typeof child.startTime === 'string')));
+    const recorded = read('dead').children;
+    for (const pid of children) {
+      assert.ok(recorded.find(child => exactChild(child, pid)), `Missing exact child record for PID ${pid}`);
+    }
     writeFileSync(trigger, '');
     await retry(() => assert.match(cli('status'), /dead\s+failed/), 8000);
     // The dead supervisor left live descendants behind: the record says so rather than looking finished.
@@ -382,9 +392,9 @@ testEach(['stop', 'cleanup'], '%s stops only recorded children with matching sta
     writeFileSync(trigger, '');
     for (const child of children) if (child > 1 && alive(child)) process.kill(child, 'SIGKILL');
   }
-}, 30_000);
+});
 
-test('stop kills descendants spawned since the last poll, deepest first, so nothing in the tree survives', async () => {
+test('stop kills descendants spawned since the last poll, deepest first, so nothing in the tree survives', { timeout: 20_000 }, async () => {
   const trigger = path.join(root, 'spawn');
   const pidFile = path.join(root, 'tree.json');
   // Harness → child → grandchild; neither descendant exists at the last poll. Detached, so they
@@ -418,7 +428,7 @@ test('stop kills descendants spawned since the last poll, deepest first, so noth
   } finally {
     for (const pid of tree) if (pid > 1 && alive(pid)) process.kill(pid, 'SIGKILL');
   }
-}, 20_000);
+});
 
 testEach([['--help'], ['cleanup', '--help']], 'prints usage without requiring state or run: %s', (...args) => {
   const result = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', windowsHide: true });
@@ -428,12 +438,13 @@ testEach([['--help'], ['cleanup', '--help']], 'prints usage without requiring st
   assert.equal(result.status, 0);
 });
 
-function testEach(rows, title, fn) {
+function testEach(rows, title, options, fn) {
+  if (typeof options === 'function') [options, fn] = [hostTimeout, options];
   for (const row of rows) {
     const args = Array.isArray(row) ? row : [row];
     let i = 0;
     const name = title.replace(/%s|\$(\w+)/g, (_, key) => key ? row[key] : args[i++]);
-    test(name, () => fn(...args));
+    test(name, options, () => fn(...args));
   }
 }
 

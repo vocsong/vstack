@@ -25,7 +25,7 @@ import * as fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { checkoutForState, excludeState, modernState } from './state.mjs';
+import { checkoutForState, excludeState, legacyState, modernState } from './state.mjs';
 
 const windows = process.platform === 'win32';
 const minute = 60_000;
@@ -724,11 +724,20 @@ function removeBranch(main, record, dryRun, cache, removedTrees) {
 // a linked directory cannot make independent history entries share a lifecycle.
 const runKey = (runs, id) => pathKey(path.join(runs, id), false);
 
-function runHistory(state, runs) {
-  const history = new Map();
+// Only expand the two conventional locations; an explicit custom --state stays isolated.
+function stateRoots(state) {
+  const main = checkoutForState(state);
+  const modern = path.join(main, modernState);
+  const legacy = path.join(main, legacyState);
+  if (samePath(state, modern)) return [legacy, state];
+  if (samePath(state, legacy)) return [state, modern];
+  return [state];
+}
+
+function readRunHistory(history, state, runs) {
   const file = path.join(state, 'runs.jsonl');
   const stat = exists(file);
-  if (!stat) return history;
+  if (!stat) return;
   if (!stat.isFile()) throw new Error('runs.jsonl is not a regular file');
   const endOutcomes = new Set(['merged', 'held', 'done', 'escalated', 'abandoned']);
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
@@ -742,7 +751,6 @@ function runHistory(state, runs) {
       else if (endOutcomes.has(outcome) && history.has(key)) Object.assign(history.get(key), { ended: outcome !== 'held', held: outcome === 'held' });
     } catch (error) { console.error(`Skipping invalid run record: ${error.name}`); }
   }
-  return history;
 }
 
 async function cleanup(input) {
@@ -757,26 +765,36 @@ async function cleanup(input) {
   };
   const main = checkoutForState(input.state);
   const sweep = input.action === 'sweep';
-  const history = sweep ? runHistory(input.state, input.runs) : new Map();
+  const roots = stateRoots(input.state);
+  const history = new Map();
+  // The modern file is the continuation of the legacy file, including end lines for old runs.
+  if (sweep) for (const state of roots) readRunHistory(history, state, input.runs);
   const cache = new Map();
   const runs = [];
-  for (const entry of currentDir(input.runs)) {
+  const owners = new Map();
+  const entries = roots.flatMap(state => {
+    const builders = path.join(state, 'builders');
+    return currentDir(builders).map(entry => ({ entry, builders, state }));
+  });
+  for (const { entry, builders, state } of entries) {
     if (!entry.isDirectory() || !validId(entry.name)) continue;
-    const dir = path.join(input.runs, entry.name);
+    const dir = path.join(builders, entry.name);
     try {
       const errors = [];
       const items = records(dir, (message) => errors.push(message));
       const { mtimeMs, birthtimeMs } = fs.statSync(dir);
       const times = items.map((item) => Date.parse(item.startedAt));
       const key = runKey(input.runs, entry.name);
-      runs.push({ id: entry.name, key, dir, items, errors, start: history.get(key)?.start ?? (times.length ? Math.min(...times) : birthtimeMs),
+      for (const item of items) owners.set(item, state);
+      runs.push({ id: entry.name, key, dir, state, items, errors, start: history.get(key)?.start ?? (times.length ? Math.min(...times) : birthtimeMs),
         age: Math.max(mtimeMs, ...times, ...items.map((item) => fs.statSync(item.file).mtimeMs)) });
     } catch (error) { issue('run', entry.name, error); }
   }
   const currentKey = runKey(input.runs, input.run);
-  const current = runs.find((run) => run.key === currentKey);
+  const current = runs.filter(run => run.key === currentKey);
+  const start = history.get(currentKey)?.start ?? (current.length ? Math.min(...current.map(run => run.start)) : Date.now());
   const selected = sweep ? runs.filter((run) => {
-    if (run === current || run.start >= (current?.start ?? history.get(currentKey)?.start ?? Date.now())) return false;
+    if (run.key === currentKey || run.start >= start) return false;
     const lifecycle = history.get(run.key);
     if (lifecycle?.held) {
       keep('run', run.id, 'run is held; its open PR may still need these worktrees');
@@ -790,7 +808,7 @@ async function cleanup(input) {
       }
       return true;
     } catch (error) { issue('run', run.id, error); return false; }
-  }) : current ? [current] : [];
+  }) : current.filter(run => run.state === input.state);
   for (const run of selected) {
     for (const message of run.errors) issue('status', message, new Error('unreadable record'));
   }
@@ -854,7 +872,7 @@ async function cleanup(input) {
     try {
       const stat = exists(record.log);
       if (!stat) continue;
-      const state = fs.realpathSync.native(input.state);
+      const state = fs.realpathSync.native(owners.get(record));
       const log = fs.realpathSync.native(record.log);
       const relative = path.relative(pathKey(state, false), pathKey(log, false));
       if (!relative.startsWith(`logs${path.sep}`) && !relative.startsWith(`builders${path.sep}`)) {
@@ -891,7 +909,11 @@ async function main(input) {
   currentDir(input.runs);
   if (input.action === 'watch') return watch(input);
   if (input.action === 'status') {
-    const snapshot = refreshAll(records(input.dir));
+    const snapshot = refreshAll(stateRoots(input.state).flatMap(state => {
+      const runs = path.join(state, 'builders');
+      currentDir(runs);
+      return records(path.join(runs, input.run));
+    }));
     table(snapshot);
     for (const record of snapshot) {
       if (record.status !== 'running' && record.watchReportedStatus !== record.status) {

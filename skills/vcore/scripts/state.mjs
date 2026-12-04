@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const modernState = '.vstack-state';
-const legacyState = '.vocs-code/playbooks';
+export const legacyState = '.vocs-code/playbooks';
 const gitCommon = cwd => execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
   cwd, encoding: 'utf8', windowsHide: true,
 }).trim();

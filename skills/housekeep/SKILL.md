@@ -1,6 +1,6 @@
 ---
 name: housekeep
-description: Review older Vocs Code sessions for completion before archiving them and removing clean worktrees.
+description: Review older sessions in the host app for completion before archiving them and removing clean worktrees.
 ---
 
 # Housekeep sessions
