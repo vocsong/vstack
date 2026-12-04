@@ -30,7 +30,7 @@ function invoke(action        , args           = [], ghScript         ) {
 }
 function cleanup(action        , ...args          ) {
   const result = invoke(action, args);
-  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+  assert.equal(result.status, 0, result.error?.message ?? (result.stderr || result.stdout));
   return result.stdout;
 }
 
@@ -57,7 +57,7 @@ function tree(id        , tracked = true) {
 }
 
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(path.join(tmpdir(), 'builder cleanup ')));
+  root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'builder cleanup ')));
   repo = path.join(root, 'repo');
   mkdirSync(repo);
   state = path.join(repo, '.vocs-code', 'playbooks');
@@ -486,6 +486,55 @@ test('status lists legacy and modern records after the state switch', () => {
   assert.match(output, /modern\s+done/);
 });
 
+testEach(['watch', 'stop', 'cleanup'], '%s finds legacy builder records after the state switch', (action) => {
+  const { dir } = record('legacy', path.join(root, 'gone'), run, old);
+  const file = path.join(dir, 'legacy.json');
+  state = path.join(repo, '.vstack-state');
+  mkdirSync(state);
+  if (action === 'watch') {
+    assert.match(cleanup('watch'), /^legacy\tdone\t/m);
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).watchReportedStatus, 'done');
+  } else if (action === 'stop') {
+    const saved = JSON.parse(readFileSync(file, 'utf8'));
+    writeFileSync(file, JSON.stringify({ ...saved, status: 'stalled' }));
+    assert.match(cleanup('stop', '--id', 'legacy'), /legacy: stopped/);
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).status, 'stopped');
+  } else {
+    assert.ok(cleanup('cleanup').includes(`Removed run ${dir}`));
+    assert.equal(existsSync(file), false);
+  }
+});
+
+test('stop refuses a builder id shared by distinct state folders', hostTimeout, () => {
+  const worktree = path.join(root, 'gone');
+  const legacy = record('same-id', worktree);
+  state = path.join(repo, '.vstack-state');
+  const modern = record('same-id', worktree);
+  const files = [legacy, modern].map(({ dir }) => path.join(dir, 'same-id.json'));
+  const read = () => files.map(file => readFileSync(file, 'utf8'));
+  const before = read();
+  const result = invoke('stop', ['--id', 'same-id']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Builder same-id is ambiguous/);
+  assert.deepEqual(read(), before);
+});
+
+testEach(['status', 'sweep'], '%s reads a legacy junction to modern state only once', (action) => {
+  const legacy = state;
+  state = path.join(repo, '.vstack-state');
+  const { dir, log } = record('expired', path.join(root, 'gone'), action === 'status' ? run : 'old-run', old);
+  mkdirSync(path.dirname(legacy));
+  symlinkSync(state, legacy, isWin ? 'junction' : 'dir');
+
+  const output = cleanup(action);
+  if (action === 'status') {
+    assert.equal([...output.matchAll(/^expired\tdone\t/gm)].length, 1);
+  } else {
+    assert.equal([...output.matchAll(/^Removed run /gm)].length, 1);
+    assert.deepEqual([dir, log].map(existsSync), [false, false]);
+  }
+});
+
 test('sweep honors legacy holds and sweeps legacy records after the state switch', () => {
   const worktree = tree('legacy', false);
   const { dir, log } = record('legacy', worktree, 'old-run', old);
@@ -528,7 +577,7 @@ test('builders start appends modern state to the common Git exclude', () => {
 const stateScript = fileURLToPath(new URL('../skills/vcore/scripts/state.mjs', import.meta.url));
 
 test('modern state cleanup uses the main checkout even from a linked worktree', (t) => {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'modern builder state ')));
+  const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'modern builder state ')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = path.join(root, 'repo');
   const dir = path.join(root, 'builder');
@@ -554,7 +603,7 @@ test('modern state cleanup uses the main checkout even from a linked worktree', 
 });
 
 test('state preparation preserves legacy history and excludes modern state before creating it', (t) => {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'state layout ')));
+  const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'state layout ')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const exec = (command, ...args) => {
     const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', windowsHide: true });

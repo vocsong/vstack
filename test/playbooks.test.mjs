@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 
 // Host-specific; stays in Vocs Code:
 // - Flows page and latest history row: host docs and SKILL_PACK_VERSION.
-// - Shared glossary alignment: host standards and docs/GLOSSARY.md.
+// - Shared glossary alignment (host half only): host standards link and glossary file.
 // - Fixed final report: host AGENTS.md fields and merge.md link.
 // - Merge policy/base (host half only): host overlay and develop branch.
 // - Report-only readiness: host merge.md and its readiness helper.
@@ -200,6 +200,13 @@ describe('bundled v* playbook skills', hostTimeout, () => {
     assert.ok((merge).includes('builders.mjs cleanup --state <state> --run <run> --slice <slice>'));
   });
 
+  test('names the project glossary in the shared vocabulary section', () => {
+    const core = readFileSync(path.join(skillsDir, 'vcore', 'SKILL.md'), 'utf8');
+    const vocabulary = core.match(/^## Shared vocabulary\r?\n([\s\S]*?)(?=^## )/m)?.[1];
+    const glossary = vocabulary?.match(/`(docs\/GLOSSARY\.md)`/)?.[1];
+    assert.notEqual(glossary, undefined);
+  });
+
   test('every relative reference between skills resolves', () => {
     const broken           = [];
     for (const name of vSkills) {
@@ -275,7 +282,7 @@ function parseFrontmatter(text) {
 const layoutScript = fileURLToPath(new URL('../skills/vcore/scripts/overlay.mjs', import.meta.url));
 
 test('OB-11 keeps a legacy repo overlay until a real modern overlay file appears', (t) => {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'playbook overlay ')));
+  const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'playbook overlay ')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = path.join(root, 'repo');
   const home = path.join(root, 'home');
@@ -313,7 +320,7 @@ test('OB-11 keeps a legacy repo overlay until a real modern overlay file appears
 });
 
 function overlayFixture(t) {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'overlay migration ')));
+  const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'overlay migration ')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, 'home');
   mkdirSync(home);
@@ -352,7 +359,7 @@ test('overlay lookup keeps legacy personal rules when modern personal is empty',
   assert.deepEqual(lookup().layers, [path.join(home, '.vstack')]);
 });
 
-test('overlay lookup warns about competing repo roots and preserves legacy merge holds', (t) => {
+test('overlay lookup warns about competing repo roots and announces legacy merge holds', (t) => {
   const { repo, put, lookup } = overlayFixture(t);
   const modern = path.join(repo, '.vstack');
   const legacy = path.join(repo, '.vocs', 'playbooks');
@@ -370,4 +377,16 @@ test('overlay lookup warns about competing repo roots and preserves legacy merge
   assert.ok(after.warning.includes(modern));
   assert.ok(after.warning.includes(legacy));
   assert.doesNotMatch(after.warning, /hold if it cannot be evaluated/i);
+});
+
+test('overlay lookup announces legacy personal merge holds until a modern personal merge file exists', (t) => {
+  const { home, put, lookup } = overlayFixture(t);
+  put(home, '.vocs/playbooks/merge.md', '## Policy: hold');
+  put(home, '.vstack/standards.md', 'modern personal standards');
+  const before = lookup();
+  assert.deepEqual(before.layers, [path.join(home, '.vstack')]);
+  assert.match(before.warning, /Legacy merge holds still apply:.*hold if it cannot be evaluated/);
+  assert.ok(before.warning.includes(path.join(home, '.vocs', 'playbooks', 'merge.md')));
+  put(home, '.vstack/merge.md', '## Policy: auto');
+  assert.doesNotMatch(lookup().warning, /Legacy merge holds still apply/);
 });

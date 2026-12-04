@@ -19,18 +19,21 @@ function hasMarkdown(dir) {
 const hasOverlay = dir => rootFiles.some(file => stat(join(dir, file))?.isFile()) ||
   sections.some(section => hasMarkdown(join(dir, section)));
 const git = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', windowsHide: true });
-const repo = realpathSync(git.status === 0 ? git.stdout.trimEnd() : process.cwd());
-const home = homedir();
-const personal = join(home, '.vstack');
-const modern = join(repo, '.vstack');
-const legacyRepo = legacy(repo);
-const useModern = hasOverlay(modern);
-if (useModern && hasOverlay(legacyRepo)) {
-  console.warn(`Warning: both ${modern} and ${legacyRepo} contain overlay files; using ${modern}.`);
-  const legacyMerge = join(legacyRepo, 'merge.md');
-  if (stat(legacyMerge)?.isFile() && !stat(join(modern, 'merge.md'))?.isFile()) {
-    console.warn(`Legacy merge holds still apply: read ${legacyMerge}; hold if it cannot be evaluated.`);
+const repo = realpathSync.native(git.status === 0 ? git.stdout.trimEnd() : process.cwd());
+
+function selectOverlay(root) {
+  const modern = join(root, '.vstack');
+  const fallback = legacy(root);
+  if (!hasOverlay(modern)) return fallback;
+  if (hasOverlay(fallback)) {
+    console.warn(`Warning: both ${modern} and ${fallback} contain overlay files; using ${modern}.`);
+    const legacyMerge = join(fallback, 'merge.md');
+    if (stat(legacyMerge)?.isFile() && !stat(join(modern, 'merge.md'))?.isFile()) {
+      console.warn(`Legacy merge holds still apply: read ${legacyMerge}; hold if it cannot be evaluated.`);
+    }
   }
+  return modern;
 }
-const dirs = [hasOverlay(personal) ? personal : legacy(home), useModern ? modern : legacyRepo];
+
+const dirs = [selectOverlay(homedir()), selectOverlay(repo)];
 console.log(JSON.stringify(dirs.filter(dir => stat(dir)?.isDirectory())));

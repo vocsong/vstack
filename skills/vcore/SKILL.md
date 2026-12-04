@@ -34,11 +34,11 @@ When none fits, say so and work normally; note the gap in the run record so `vre
 3. **Load the overlay**, in this order, each layer adding to the one before; on a conflict the
    later layer wins: bundled skill → `~/.vstack/` (personal) → `.vstack/` in the repo. If
    `~/.vstack/` has no playbook overlay files, use `~/.vocs/playbooks/` instead. If the repo's
-   `.vstack/` has no playbook overlay files, use `.vocs/playbooks/` unchanged. If both repo roots
-   contain overlay files, use `.vstack/` and warn with both paths. Unless `.vstack/merge.md` exists,
-   legacy `.vocs/playbooks/merge.md` hold conditions remain in force; hold if they cannot be
-   evaluated. Do not mix the two roots for other overlay rules. From anywhere in the checkout,
-   run `node <skills>/vcore/scripts/overlay.mjs` to list the personal and repo overlay roots in
+   `.vstack/` has no playbook overlay files, use `.vocs/playbooks/` unchanged. In either layer, if
+   both roots contain overlay files, use the modern root and warn with both paths. Unless that
+   layer's modern `merge.md` exists, its legacy `merge.md` hold conditions remain in force; hold
+   if they cannot be evaluated. Do not mix the two roots for other overlay rules. From anywhere
+   in the checkout, run `node <skills>/vcore/scripts/overlay.mjs` to list the personal and repo overlay roots in
    order as JSON and see migration warnings on stderr (`<skills>` is the installed skills directory). Playbook overlay files are `feature-map.md`, `standards.md`, `merge.md`, Markdown under `formal/`,
    `notes/<skill>.md` (extra steps or rules for one skill, applied on top of its body) and
    `overrides/<skill>.md` (replaces one skill's body entirely; keep these vcore rules unless it
@@ -125,8 +125,9 @@ State includes:
 `runs.jsonl`, `evidence/<branch-key>.md`, `verdicts/<branch-key>.json`, `logs/`. The branch key is
 the branch name percent-encoded: `%` → `%25`, `/` → `%2F`, `\` → `%5C` (in that order), so
 `team/x` becomes `team%2Fx`. It is the same on every shell and two branches never share a key.
-Once `.vstack-state/` exists, new files go there, but read history and builder records from both
-folders. Read legacy run records first and modern records as their continuation.
+Once `.vstack-state/` exists, new files go there, but builder `status`, `watch`, `stop`, `cleanup`
+and `sweep` still look in both state folders. Read legacy run history first and modern records
+as its continuation.
 
 If the main checkout isn't writable from here (a sandboxed or worktree-isolated worker), write
 state files under `<this checkout>/.vstack-state/` instead (or `<this checkout>/.vocs-code/playbooks/`

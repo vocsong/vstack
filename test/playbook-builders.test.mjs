@@ -89,7 +89,8 @@ test('starts detached, publishes the record before executing and sends the brief
   assert.equal(Number.isFinite(record.processStartedAt), true);
   // Linux boot time and POSIX ps have only second precision.
   assert.ok(Math.abs(record.processStartedAt - Date.parse(record.startedAt)) < 2000);
-  await retry(() => assert.deepStrictEqual(pick(read('done'), ['status', 'summary']), { status: 'done', summary: 'build this' }), 4000);
+  // The detached Node process competes with other test files in the full suite.
+  await retry(() => assert.deepStrictEqual(pick(read('done'), ['status', 'summary']), { status: 'done', summary: 'build this' }), 15000);
   assert.match(readFileSync(log, 'utf8'), /build this\r?\nstderr marker/);
 });
 

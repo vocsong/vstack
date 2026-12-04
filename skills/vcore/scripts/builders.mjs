@@ -429,13 +429,25 @@ function reportTransitions(snapshot) {
   return true;
 }
 
+function runDirs(input) {
+  return stateRoots(input.state).map(state => {
+    const runs = path.join(state, 'builders');
+    currentDir(runs);
+    return path.join(runs, input.run);
+  });
+}
+
+function runRecords(input) {
+  return runDirs(input).flatMap(dir => records(dir));
+}
+
 async function watch(input) {
-  let snapshot = records(input.dir);
+  let snapshot = runRecords(input);
   let pending = snapshot.filter(pendingStatus);
   const deadline = Date.now() + 2 * Math.max(0, ...pending.map((record) => record.estimateMinutes)) * minute;
   for (;;) {
     snapshot = refreshAll(snapshot);
-    const removed = pending.filter((record) => !snapshot.some((other) => other.id === record.id));
+    const removed = pending.filter((record) => !snapshot.some((other) => other.file === record.file));
     if (removed.length) console.log(`Status removed: ${removed.map((record) => record.id).join(', ')}`);
     if (reportTransitions(snapshot) || removed.length) return;
     // refresh turns a stalled record with a dead supervisor into a terminal failure.
@@ -452,7 +464,7 @@ async function watch(input) {
       Math.max(1, Math.min(5, Math.min(...pending.map((record) => record.estimateMinutes)) / 4));
     console.log(`Polling every ${interval} min`);
     await sleep(Math.min(remaining, interval * minute, 2 ** 31 - 1));
-    snapshot = records(input.dir);
+    snapshot = runRecords(input);
   }
 }
 
@@ -729,9 +741,9 @@ function stateRoots(state) {
   const main = checkoutForState(state);
   const modern = path.join(main, modernState);
   const legacy = path.join(main, legacyState);
-  if (samePath(state, modern)) return [legacy, state];
-  if (samePath(state, legacy)) return [state, modern];
-  return [state];
+  if (!samePath(state, modern) && !samePath(state, legacy)) return [state];
+  // A legacy junction or symlink may already point at the modern state directory.
+  return pathKey(legacy, true) === pathKey(modern, true) ? [modern] : [legacy, modern];
 }
 
 function readRunHistory(history, state, runs) {
@@ -786,7 +798,7 @@ async function cleanup(input) {
       const times = items.map((item) => Date.parse(item.startedAt));
       const key = runKey(input.runs, entry.name);
       for (const item of items) owners.set(item, state);
-      runs.push({ id: entry.name, key, dir, state, items, errors, start: history.get(key)?.start ?? (times.length ? Math.min(...times) : birthtimeMs),
+      runs.push({ id: entry.name, key, dir, items, errors, start: history.get(key)?.start ?? (times.length ? Math.min(...times) : birthtimeMs),
         age: Math.max(mtimeMs, ...times, ...items.map((item) => fs.statSync(item.file).mtimeMs)) });
     } catch (error) { issue('run', entry.name, error); }
   }
@@ -808,7 +820,7 @@ async function cleanup(input) {
       }
       return true;
     } catch (error) { issue('run', run.id, error); return false; }
-  }) : current.filter(run => run.state === input.state);
+  }) : current;
   for (const run of selected) {
     for (const message of run.errors) issue('status', message, new Error('unreadable record'));
   }
@@ -906,14 +918,9 @@ async function cleanup(input) {
 
 async function main(input) {
   if (input.action === 'start') return start(input);
-  currentDir(input.runs);
   if (input.action === 'watch') return watch(input);
   if (input.action === 'status') {
-    const snapshot = refreshAll(stateRoots(input.state).flatMap(state => {
-      const runs = path.join(state, 'builders');
-      currentDir(runs);
-      return records(path.join(runs, input.run));
-    }));
+    const snapshot = refreshAll(runRecords(input));
     table(snapshot);
     for (const record of snapshot) {
       if (record.status !== 'running' && record.watchReportedStatus !== record.status) {
@@ -923,8 +930,14 @@ async function main(input) {
     return;
   }
   if (input.action === 'stop') {
-    currentDir(input.dir);
-    const record = readRecord(path.join(input.dir, `${input.id}.json`));
+    const files = runDirs(input).flatMap(dir => {
+      currentDir(dir);
+      const file = path.join(dir, `${input.id}.json`);
+      return exists(file) ? [file] : [];
+    });
+    if (!files.length) throw new Error(`No record for builder ${input.id}`);
+    if (files.length > 1) throw new Error(`Builder ${input.id} is ambiguous: ${files.join(', ')}`);
+    const record = readRecord(files[0]);
     await stopRecorded(record, false);
     if (!['done', 'failed', 'stopped'].includes(record.status)) settle(record, 'stopped', 'Stopped by lead', true);
     return console.log(`${record.id}: stopped (or already exited)`);
