@@ -17,3 +17,7 @@ The [v1.0 PDF](AEVF_v1.0_Agentic_Engineering_Verification_Framework.pdf) describ
 - **Isolation:** the tamper tripwire is not a sandbox. It does not isolate subprocesses, the network, ignored files or secrets. Read the [threat model](threat-model.md) before running code you don't trust.
 
 See the [operator guide](operator-guide.md#replay-and-baseline-inventory) for replay and baseline inventory.
+
+## v0.3 engine updates
+
+Onboarding decisions 12 and 13 extend the v0.2 contract: the advisory starter may synthesize a task instead of requiring a pin, and v2 reports now include `profile`, `advisory` and `hostedCi`. `plan()` gains an optional `profile` input and returns `profile`, `advisory` and `reasons`; `policySource.mode` can be `"starter"`. These are additive extensions of the binding contract. The starter observes process exit status rather than test counts or inventories. These changes do not relax project-policy verification or change exit codes. See the [starter profile](operator-guide.md#advisory-starter-profile) and [hosted CI advice](operator-guide.md#hosted-ci-advice).

@@ -128,7 +128,11 @@ test('report schema accepts both successful and failed check log shapes', async 
 
 test('CLI gate passes using a carried result and CLI-signed evidence; otherwise does not run checks', async ctx => {
   const f = fixture(ctx, [runCheck, external]);
+  f.policy.fallback.ci = 'required';
   const runner = f.key('ci', ['runner']);
+  const planned = f.run('plan');
+  assert.equal(planned.code, 0);
+  assert.deepEqual(planned.report.hostedCi, { level: 'required', rules: ['fallback'] });
   const empty = f.run('gate');
   assert.equal(empty.code, 2);
   assert.ok(Array.isArray(empty.report.checks), 'gate must emit an actual report');
@@ -157,7 +161,10 @@ test('CLI gate passes using a carried result and CLI-signed evidence; otherwise 
   assert.equal(denied.code, 2);
   assert.match(denied.report.reasons[0].detail, /outside.*workspace/);
   const { default: schema } = await import('../schemas/report.schema.json', { with: { type: 'json' } });
-  for (const emitted of [empty.report, prior.report, report]) assertShape(emitted, schema, schema);
+  for (const emitted of [empty.report, prior.report, report]) {
+    assert.deepEqual(emitted.hostedCi, planned.report.hostedCi);
+    assertShape(emitted, schema, schema);
+  }
 });
 
 // Same property-name seam as S1, extended to follow local refs and variant shapes.

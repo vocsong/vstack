@@ -8,8 +8,8 @@ import replay from '../src/commands/replay.mjs';
 import { version } from '../src/verify.mjs';
 
 const usage = `vstack ${version} — AEVF verification engine
-  vstack plan|verify|gate --workspace PATH --base SHA --candidate SHA --task FILE --task-sha256 HASH
-    [--policy-from-base PATH | --policy FILE --policy-sha256 HASH] [--available a,b]
+  vstack plan|verify|gate --workspace PATH --base SHA --candidate SHA
+    [--task FILE --task-sha256 HASH] [--policy-from-base PATH | --policy FILE --policy-sha256 HASH] [--available a,b]
   verify and gate also accept [--attestations FILE]... [--carry FILE]... [--runner-key FILE --runner-key-id ID]
   verify also accepts [--logs DIR]; gate does not run checks.
   vstack attest --type TYPE --key FILE --key-id ID --base SHA --candidate SHA --patch-id ID
@@ -18,7 +18,11 @@ const usage = `vstack ${version} — AEVF verification engine
     [--policy-from-base PATH | --policy FILE --policy-sha256 HASH] [--available a,b]
     --check ID --test PATH [--test PATH]... --name NAME [--link DIR]... [--logs DIR]
     Replay exits 0 CONFIRMED, 1 INCONCLUSIVE, 2 invalid input.
-Policy defaults to .vstack/policy.json from the base commit. External inputs and logs must be outside the workspace.
+Policy defaults to .vstack/policy.json from the base commit. With no explicit policy source,
+plan, verify and gate use the advisory starter only if the base tree has no root entry named .vstack (case-insensitive).
+The task pin is optional only in the advisory starter.
+Plans and reports include hostedCi advice; it does not affect exit codes.
+External inputs and logs must be outside the workspace.
 Exit codes: 0 PASS, 1 FAIL, 2 BLOCKED, 3 STALE, 4 POLICY_VIOLATION, 5 ERROR, 6 PASS_WITH_EXCEPTIONS.
 `;
 const commands = new Map(Object.entries({ plan, verify, attest, gate, replay }));

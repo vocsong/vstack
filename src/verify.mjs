@@ -3,19 +3,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { captureGitState, git, GitGuardError, patchId, readBlob, recheckGitState, snapshot, treeEntry, withGitRun, workspaceRoot } from './git.mjs';
-import { InputError, loadPolicy, outsideDirectory, parseJSON, readOutside, repoPolicyPath, requireOutside, validatePolicy } from './policy.mjs';
+import { InputError, loadPolicy, outsideDirectory, parseJSON, readOutside, repoPolicyPath, requireOutside, selectPolicySource, sha256, validatePolicy } from './policy.mjs';
 import { loadTask } from './task.mjs';
-import { pathViolations, plan as makePlan } from './plan.mjs';
+import { noHostedCi, pathViolations, plan as makePlan, profileFields } from './plan.mjs';
+import { discoverStarter, starterTask } from './starter.mjs';
 import { fingerprintCheck } from './fingerprint.mjs';
 import { carryForward } from './carry.mjs';
 import { executeCheck } from './runner.mjs';
 import { compareInventory } from './inventory.mjs';
 import { canonicalJSON, signReport, verifyAttestations } from './attest.mjs';
-import { decide } from './gate.mjs';
+import { advisoryReasonCodes, decide } from './gate.mjs';
 import { exitCodes, hookReason } from './exit.mjs';
 
 export const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
-const emptyPlan = () => ({ checks: [], rules: [], approvals: [], reviews: [], criteria: [], violations: [], errors: [] });
+const emptyPlan = () => ({ checks: [], rules: [], approvals: [], reviews: [], criteria: [], violations: [], errors: [], hostedCi: noHostedCi() });
+const generatedInput = (key, value) => {
+  const bytes = Buffer.from(canonicalJSON(value));
+  return { [key]: value, bytes, sha256: sha256(bytes) };
+};
 
 function repoPolicyChange(cwd, base, candidate, path) {
   try {
@@ -59,18 +64,30 @@ async function prepare(options) {
     return root;
   });
   const binding = { base: base ?? null, candidate: candidate ?? null, patchId: null, policySha256: null, taskSha256: null };
-  if (!cwd) return { reasons, binding };
-  const policyInput = collect('INVALID_POLICY', () => loadPolicy({ ...options, cwd }));
-  const taskInput = collect('INVALID_TASK', () => loadTask({ ...options, cwd }));
+  if (!cwd) return { reasons, binding, profile: 'unknown' };
+  const policyOptions = { ...options, cwd, allowStarter: options.allowStarter === true };
+  const source = collect('INVALID_POLICY', () => selectPolicySource(policyOptions));
+  let policyInput = source && collect('INVALID_POLICY', () => loadPolicy(policyOptions, source));
+  const profile = !source ? 'unknown' : source.mode === 'starter' ? 'starter' : 'project';
+  const paths = collect('INVALID_CANDIDATE', () => snapshot(cwd, base, candidate));
+  reasons.push(...profileFields(profile).reasons);
+  const discovery = policyInput && profile === 'starter' && paths ?
+    collect('INVALID_INPUT', () => discoverStarter(cwd, base, candidate)) : undefined;
+  if (discovery) {
+    reasons.push(...discovery.reasons);
+    policyInput = { ...policyInput, ...generatedInput('policy', { ...policyInput.policy, checks: discovery.checks }) };
+  }
+  const synthesize = policyInput && profile === 'starter' && options.taskFile === undefined && options.taskSha256 === undefined;
+  const taskInput = synthesize ? paths && generatedInput('task', starterTask(policyInput.policy.checks)) :
+    collect('INVALID_TASK', () => loadTask({ ...options, cwd }));
   binding.policySha256 = policyInput?.sha256 ?? null;
   binding.taskSha256 = taskInput?.sha256 ?? null;
-  const paths = collect('INVALID_CANDIDATE', () => snapshot(cwd, base, candidate));
-  const prepared = { cwd, reasons, binding, paths, policyInput, taskInput };
+  const prepared = { cwd, reasons, binding, paths, policyInput, taskInput, profile, missingTools: discovery?.missingTools };
   if (!paths || !policyInput) return prepared;
   if (!taskInput) return { ...prepared, plan: { ...emptyPlan(), violations: pathViolations(policyInput.policy, paths) } };
   try { binding.patchId = await patchId(cwd, base, candidate); }
   catch (error) { reasons.push({ code: 'INVALID_CANDIDATE', detail: error.message }); }
-  const p = makePlan({ policy: policyInput.policy, task: taskInput.task, paths, available: options.available,
+  const p = makePlan({ policy: policyInput.policy, task: taskInput.task, paths, available: options.available, profile,
     candidatePolicy: repoPolicyChange(cwd, base, candidate, options.policyFromBase ?? repoPolicyPath) });
   return { ...prepared, plan: p };
 }
@@ -98,8 +115,8 @@ export function blankReport() {
   return { schemaVersion: 2, vstack: version, binding: null, policySource: null,
     runtime: { node: process.version, platform: process.platform, arch: process.arch, git: null },
     startedAt: new Date().toISOString(), finishedAt: null, level: null, paths: [],
-    plan: { checks: [], rules: [], approvals: [], reviews: [] }, proposals: null,
-    checks: [], criteria: [], attestations: [], outcome: 'BLOCKED', reasons: [] };
+    plan: { checks: [], rules: [], approvals: [], reviews: [] }, proposals: null, hostedCi: noHostedCi(),
+    checks: [], criteria: [], attestations: [], outcome: 'BLOCKED', ...profileFields('unknown') };
 }
 
 /** Verify one candidate without letting unsigned or unavailable evidence authorize a pass. */
@@ -107,18 +124,22 @@ export function verifyCandidate(options) { return withGitRun(cleanup => verify(o
 
 async function verify(options, cleanupGitHome) {
   const report = blankReport();
-  let reasons = [], p = emptyPlan(), accepted = [], signing, tmpDir;
+  const reasons = [];
+  let p = emptyPlan(), accepted = [], signing, tmpDir;
   const hookFailed = (error, name, check) => reasons.push(hookReason(error, name, check));
   try {
     const prepared = await prepare(options);
     const { cwd, binding, paths, policyInput, taskInput } = prepared;
     reasons.push(...prepared.reasons);
+    report.profile = prepared.profile;
+    report.advisory = prepared.profile === 'starter';
     p = prepared.plan ?? p;
     const { base, candidate } = binding;
     report.binding = binding;
     report.paths = paths ?? [];
     report.policySource = policyInput?.source ?? null;
     report.level = p.level ?? null;
+    report.hostedCi = p.hostedCi;
     report.proposals = p.proposals ?? null;
     report.plan = { checks: p.checks, rules: p.rules, approvals: p.approvals, reviews: p.reviews };
     const runtime = report.runtime;
@@ -150,7 +171,7 @@ async function verify(options, cleanupGitHome) {
         });
       }
       runtime.git = git(cwd, '--version').toString().trim();
-      let runnable = Boolean(prepared.plan) && !reasons.length && !p.violations.length && !p.errors.length;
+      let runnable = Boolean(prepared.plan) && reasons.every(reason => advisoryReasonCodes.has(reason.code)) && !p.violations.length && !p.errors.length;
       let gitState;
       if (runnable) {
         try {
@@ -193,6 +214,10 @@ async function verify(options, cleanupGitHome) {
               reasons.push(...carryReasons);
               if (carried.status && (carried.status === 'PASS' || options.execute === false)) result = carried;
             } catch (error) { hookFailed(error, 'carryForward', check.id); }
+          }
+          const missingTool = prepared.missingTools?.get(check.id);
+          if (!result && runnable && options.execute !== false && check.source === 'run' && !requiresAttestation && missingTool) {
+            result = { ...identity, status: 'ERROR', reason: 'STARTER_TOOL_MISSING', detail: missingTool };
           }
           if (!result && runnable && options.execute !== false && check.source === 'run' && !requiresAttestation) {
             try { result = await executeCheck(check, runnerOptions); }

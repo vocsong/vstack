@@ -63,6 +63,7 @@
     }
   },
   "$defs": {
+    "ci": { "enum": ["none", "suggested", "required"], "default": "none" },
     "rule": {
       "type": "object",
       "additionalProperties": false,
@@ -115,6 +116,7 @@
           "type": "string",
           "maxLength": 2000
         },
+        "ci": { "$ref": "#/$defs/ci" },
         "paths": {
           "type": "array",
           "minItems": 1,
@@ -177,7 +179,8 @@
         "rationale": {
           "type": "string",
           "maxLength": 2000
-        }
+        },
+        "ci": { "$ref": "#/$defs/ci" }
       }
     },
     "check": {

@@ -12,7 +12,7 @@ const reasonOutcomes = {
 // trusted evidence for that requirement (including a fresh execution after stale carry).
 const evidenceStaleCodes = new Set(['INVALID_ATTESTATION', 'STALE_ATTESTATION']);
 export const advisoryReasonCodes = new Set([...evidenceStaleCodes, 'NOT_EVALUATED', 'EVIDENCE_COUNTS',
-  'UNSIGNED_REPORT', 'CARRY_STALE', 'CARRY_NOT_USABLE', 'LOG_WRITE_ERROR']);
+  'UNSIGNED_REPORT', 'CARRY_STALE', 'CARRY_NOT_USABLE', 'LOG_WRITE_ERROR', 'PROJECT_NOT_ONBOARDED', 'INVALID_STARTER_INPUT']);
 const criterionOrder = ['FAIL', 'ERROR', 'STALE', 'BLOCKED', 'NOT_RUN', 'WAIVED', 'PASS'];
 const statusCodes = new Map(Object.entries({ FAIL: 'CHECK_FAILED', ERROR: 'CHECK_ERROR', STALE: 'CHECK_STALE',
   WAIVED: 'CHECK_WAIVED', NOT_RUN: 'CHECK_NOT_RUN', BLOCKED: 'CHECK_BLOCKED' }));

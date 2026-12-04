@@ -1,5 +1,6 @@
 import { canonicalJSON } from './attest.mjs';
 import { matchGlob } from './glob.mjs';
+import { ciLevels } from './policy.mjs';
 
 const levels = ['V0', 'V1', 'V2', 'V3', 'V4'];
 const minimum = [[], ['build', 'lint', 'types', 'unit', 'regression'], ['integration', 'contract', 'negative'],
@@ -47,9 +48,20 @@ export function pathViolations(policy, paths, scope) {
   return violations;
 }
 
+export const noHostedCi = () => ({ level: 'none', rules: [] });
+
+export function profileFields(profile = 'project') {
+  const advisory = profile === 'starter';
+  return { profile, advisory, reasons: advisory ? [{ code: 'PROJECT_NOT_ONBOARDED',
+    detail: 'Advisory — project not onboarded. Run vstack onboard to set up project verification.' }] : [] };
+}
+
 /** candidatePolicy is advisory: a candidate copy, a repo-copy comparison, or null. */
-export function plan({ policy, task, paths, available, candidatePolicy }) {
+export function plan({ policy, task, paths, available, candidatePolicy, profile }) {
   const errors = [], rules = [];
+  if (profile === 'starter' && !policy.checks.length) {
+    errors.push({ code: 'STARTER_NO_CHECKS', detail: 'No supported checks discovered in the base or candidate tree.' });
+  }
   const violations = pathViolations(policy, paths, task.scope);
   const covered = new Set();
   for (const rule of policy.rules) {
@@ -81,5 +93,8 @@ export function plan({ policy, task, paths, available, candidatePolicy }) {
   const approvals = [...new Set(rules.flatMap(rule => rule.approvals ?? []))];
   const reviews = risk >= 4 ? [{ role: 'reviewer', agentAllowed: false }, { role: 'approver', agentAllowed: false }] :
     risk >= 2 ? [{ role: 'reviewer', agentAllowed: risk <= levels.indexOf(policy.independence?.agentReviewMaxLevel ?? 'V3') }] : [];
-  return { level, checks, rules, approvals, reviews, criteria, proposals: proposalsFor(policy, candidatePolicy), violations, errors };
+  const ciLevel = ciLevels[Math.max(0, ...rules.map(rule => ciLevels.indexOf(rule.ci ?? 'none')))];
+  const hostedCi = { level: ciLevel, rules: rules.filter(rule => (rule.ci ?? 'none') === ciLevel).map(rule => rule.id) };
+  return { ...profileFields(profile), level, checks, rules, approvals, reviews, hostedCi, criteria,
+    proposals: proposalsFor(policy, candidatePolicy), violations, errors };
 }
