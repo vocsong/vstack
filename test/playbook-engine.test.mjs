@@ -31,7 +31,7 @@ function put(path, value) {
   writeFileSync(path, typeof value === 'string' ? value : JSON.stringify(value));
 }
 
-function fixture(t, { project, overlayOnly, code = 0, ci = 'suggested', noChecks, file = 'src/a.js' } = {}) {
+function fixture(t, { project, overlayOnly, policyKind, code = 0, ci = 'suggested', noChecks, file = 'src/a.js' } = {}) {
   const temp = mkdtempSync(join(tmpdir(), 'playbook engine '));
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   const main = join(temp, 'main'), workspace = join(temp, 'linked'), state = join(main, '.vstack-state');
@@ -40,7 +40,8 @@ function fixture(t, { project, overlayOnly, code = 0, ci = 'suggested', noChecks
   put(gitConfig, '');
   const gitEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !/^(?:GIT_|PATH$|NoDefaultCurrentDirectoryInExePath$)/i.test(key))),
-  PATH: toolPath(...(win ? [join(process.env.SystemRoot, 'System32')] : [])),
+  // npm launches a bare `sh` for POSIX lifecycle scripts. Keep toolPath() itself stripped for lookup tests.
+  PATH: win ? toolPath(join(process.env.SystemRoot, 'System32')) : [toolPath(), '/bin'].join(delimiter),
   GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1', npm_config_cache: join(temp, 'npm-cache') };
   const git = (cwd, ...args) => execFileSync(join(gitDir, win ? 'git.exe' : 'git'), args,
     { cwd, env: gitEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -55,7 +56,14 @@ function fixture(t, { project, overlayOnly, code = 0, ci = 'suggested', noChecks
   if (project) put(join(main, '.vstack/policy.json'), noChecks ? { ...policy(code, ci), rules: [], checks: [] } : policy(code, ci));
   else put(join(main, 'package.json'), { scripts: { test: 'node -e "process.exit(0)"' } });
   if (overlayOnly) put(join(main, '.vstack/standards.md'), 'overlay\n');
+  if (policyKind === 'directory') put(join(main, '.vstack/policy.json/entry'), 'not a policy\n');
+  if (policyKind === 'symlink') put(join(main, '.vstack/policy.json'), 'standards.md');
   git(main, 'add', '.');
+  if (policyKind === 'symlink') {
+    // Commit the symlink mode without needing permission to create a Windows symlink.
+    const blob = git(main, 'rev-parse', ':.vstack/policy.json');
+    git(main, 'update-index', '--cacheinfo', `120000,${blob},.vstack/policy.json`);
+  }
   git(main, 'commit', '-qm', 'base');
   const base = git(main, 'rev-parse', 'HEAD');
   const baseRef = 'origin/main';
@@ -75,7 +83,7 @@ function fixture(t, { project, overlayOnly, code = 0, ci = 'suggested', noChecks
     assert.ok(p.stdout.trim(), p.stderr);
     return { code: p.status, summary: JSON.parse(p.stdout), stderr: p.stderr };
   };
-  return { run, temp, state, workspace, baseRef, base, candidate };
+  return { run, temp, state, workspace, baseRef, base, candidate, path: gitEnv.PATH };
 }
 
 function ownerTask(f, checks, include = ['**']) {
@@ -102,6 +110,10 @@ test('starter plans and verifies existing tests in a linked worktree', t => {
   assert.equal(plan.waitForHostedCi, false);
   assert.equal(plan.task.source, 'none');
   assert.equal(read(plan.saved.plan).profile, 'starter');
+  if (!win) {
+    const shell = spawnSync('sh', ['-c', 'exit 0'], { cwd: f.workspace, env: { PATH: f.path } });
+    assert.equal(shell.status, 0, `npm lifecycle requires sh on fixture PATH: ${shell.error ?? shell.signal}`);
+  }
   const verify = expect(f.run('verify'), 0);
   assert.equal(verify.outcome, 'PASS');
   assert.equal(verify.saved.report, join(f.state, 'evidence', 'topic%2Fwire.vstack-report.json'));
@@ -239,6 +251,20 @@ test('overlay without base policy reports the engine gap even without state', t 
   assert.equal(verify.profile, 'unknown');
   assert.ok(verify.reasons.includes('INVALID_POLICY'));
 });
+
+for (const policyKind of ['directory', 'symlink']) {
+  test(`base policy ${policyKind} reports a blocked project, not an overlay gap`, t => {
+    const f = fixture(t, { overlayOnly: true, policyKind });
+    const path = ownerTask(f, ['lint']);
+    for (const op of ['plan', 'verify']) {
+      const result = expect(f.run(op, ['--task', path]), 2);
+      assert.equal(result.ok, false);
+      assert.equal(result.outcome, 'BLOCKED');
+      assert.ok(result.reasons.includes('INVALID_POLICY'), JSON.stringify(result));
+      assert.equal(result.profile, 'project', `${op} must classify a present ${policyKind} as a project`);
+    }
+  });
+}
 
 test('hosted CI required waits without changing local exit', t => {
   const f = fixture(t, { project: true, ci: 'required' });

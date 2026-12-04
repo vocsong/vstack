@@ -167,7 +167,9 @@ function main() {
   const baseTip = git('INVALID_BASE_REF', 'rev-parse', '--verify', '--end-of-options', `${summary.baseRef}^{commit}`);
   summary.base = git('INVALID_BASE_REF', 'merge-base', baseTip, summary.candidate);
   const tree = git('INVALID_BASE_REF', 'ls-tree', '-z', '--name-only', summary.base).split('\0');
-  const hasPolicy = /^100(?:644|755) blob /.test(git('INVALID_BASE_REF', 'ls-tree', summary.base, '--', '.vstack/policy.json'));
+  // Only absence permits the overlay fallback; the CLI validates any present policy entry.
+  const hasPolicy = git('INVALID_BASE_REF', 'ls-tree', '-z', '--name-only', summary.base, '--', '.vstack/policy.json')
+    .split('\0').includes('.vstack/policy.json');
   const incomplete = !hasPolicy && tree.some(entry => entry.toLowerCase() === '.vstack');
   summary.profile = hasPolicy ? 'project' : incomplete ? 'unknown' : 'starter';
 
