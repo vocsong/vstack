@@ -32,11 +32,12 @@ function findScript() {
 
 const runParam = { type: 'string', description: 'Builder run id', pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]*$' };
 const result = (text: string) => ({ content: [{ type: 'text' as const, text }], details: {} });
-const stateParam = { type: 'string', description: 'Absolute path to the .vocs-code/playbooks state folder' };
+const stateParam = { type: 'string', description: 'Absolute path to the .vstack-state or legacy .vocs-code/playbooks state folder' };
 const foldPath = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value;
 
 function hasStateSuffix(path: string) {
-  return foldPath(basename(path)) === 'playbooks' && foldPath(basename(dirname(path))) === '.vocs-code';
+  const name = foldPath(basename(path));
+  return name === '.vstack-state' || (name === 'playbooks' && foldPath(basename(dirname(path))) === '.vocs-code');
 }
 
 function statePath(state: string | undefined) {
@@ -44,7 +45,7 @@ function statePath(state: string | undefined) {
     const normalized = resolve(state);
     if (hasStateSuffix(normalized)) return normalized;
   }
-  throw new Error('state must be an absolute .vocs-code/playbooks folder path');
+  throw new Error('state must be an absolute .vstack-state or .vocs-code/playbooks folder path');
 }
 
 function watchKey(state: string, run: string) {
@@ -80,7 +81,7 @@ function requireActiveRun(state: string, run: string) {
   const folder = lstatSync(dir, { throwIfNoEntry: false });
   if (!folder) throw new Error(`Builder run folder does not exist: ${dir}`);
   if (!folder.isDirectory()) throw new Error(`Builder run folder is not a real directory: ${dir}`);
-  if (!hasStateSuffix(realpathSync(state))) throw new Error('state resolves outside a .vocs-code/playbooks folder');
+  if (!hasStateSuffix(realpathSync(state))) throw new Error('state resolves outside a .vstack-state or .vocs-code/playbooks folder');
   const active = readdirSync(dir, { withFileTypes: true }).some((entry) => {
     if (!entry.isFile() || !entry.name.endsWith('.json')) return false;
     try {

@@ -25,6 +25,7 @@ import * as fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { checkoutForState, excludeState, modernState } from './state.mjs';
 
 const windows = process.platform === 'win32';
 const minute = 60_000;
@@ -298,10 +299,14 @@ async function start(input) {
   const { id, slice, harness, model, thinking, worktree, branch, brief, log, estimate, command } = input;
   const leadCwd = process.cwd();
   const leadSession = process.env[sessionIdEnv];
-  const main = path.resolve(input.state, '..', '..');
+  const main = checkoutForState(input.state);
   const base = input.base ?? gitText(main, 'symbolic-ref', '--quiet', '--short', 'HEAD');
   if (!base) throw new Error('Cannot infer base; pass --base <ref>.');
   if (samePath(brief, log)) throw new Error('Brief and log must be different files.');
+  if (samePath(input.state, path.join(main, modernState))) {
+    const common = gitText(main, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+    if (common && samePath(main, path.dirname(common))) excludeState(common, modernState);
+  }
   fs.mkdirSync(input.dir, { recursive: true });
   currentDir(input.runs);
   currentDir(input.dir);
@@ -750,7 +755,7 @@ async function cleanup(input) {
     if (!(error instanceof Keep)) failed = true;
     keep(kind, item, error.message);
   };
-  const main = path.resolve(input.state, '..', '..');
+  const main = checkoutForState(input.state);
   const sweep = input.action === 'sweep';
   const history = sweep ? runHistory(input.state, input.runs) : new Map();
   const cache = new Map();

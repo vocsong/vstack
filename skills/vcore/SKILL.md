@@ -113,14 +113,18 @@ stake if it's wrong, and whether it can be undone later.
 
 ## State files
 
-Everything the playbooks write lives in `<main checkout>/.vocs-code/playbooks/` (never committed):
+Local playbook state lives in `<main checkout>/.vstack-state/` (never committed). If that path
+is absent and `<main checkout>/.vocs-code/playbooks/` exists as a directory, keep using it so
+in-flight runs and history stay together. Before writing state, run
+`node <skills>/vcore/scripts/state.mjs --prepare` from any checkout of the repo. It prints the
+absolute state path and appends `.vstack-state/` (or `.vocs-code/playbooks/` for legacy state) to
+`info/exclude` in Git's common directory if missing. Omit `--prepare` for read-only lookup.
+State includes:
 `runs.jsonl`, `evidence/<branch-key>.md`, `verdicts/<branch-key>.json`, `logs/`. The branch key is
 the branch name percent-encoded: `%` → `%25`, `/` → `%2F`, `\` → `%5C` (in that order), so
-`team/x` becomes `team%2Fx`. It is the same on every shell and two branches never share a key. Before the first write, make sure
-`$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude` lists
-`.vocs-code/playbooks/` (append it if missing). If the main checkout isn't writable from here (a
-sandboxed or worktree-isolated worker), write them under this checkout's `.vocs-code/playbooks/`
-instead and list their paths in your report; the lead moves them into the main checkout.
+`team/x` becomes `team%2Fx`. It is the same on every shell and two branches never share a key.
+If you cannot write to the main checkout or its exclude file, report the restriction to the lead
+instead of creating a second state folder.
 
 ## Run record
 

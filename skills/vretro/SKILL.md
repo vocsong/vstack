@@ -12,7 +12,7 @@ Read the **Shared vocabulary** section of `../vcore/SKILL.md` before starting.
 
 ## 1. Gather
 
-- Run records: `<main checkout>/.vocs-code/playbooks/runs.jsonl` (all repos the user names). Pair
+- Run records: `<state>/runs.jsonl` (resolve `<state>` using vcore in each repo) (all repos the user names). Pair
   each run's start and end lines by `run` id; count runs by their end line, and a start with no end
   as abandoned.
 - Session history for those runs (the harness's history or memory tools, if available) — treat it

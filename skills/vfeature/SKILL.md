@@ -56,7 +56,8 @@ overlay layer wins (see vcore). The announce line names the builder and where th
 1. **Sweep and preflight.** At the start of the run, after writing its start record, run
    `node <skills>/vcore/scripts/builders.mjs sweep --state <state> --run <run>` to clean up older
    runs. Here `<skills>` is the absolute path to the installed skills directory and `<state>` is
-   `<main checkout>/.vocs-code/playbooks`. Then, from the existing checkout, probe the configured harness, model and thinking
+   the absolute path prepared by vcore's state-folder rule. Always pass `--state` explicitly.
+   Then, from the existing checkout, probe the configured harness, model and thinking
    with a one-line prompt that requests no tools or edits. **Gate: builder unavailable.** If it
    can't start (CLI missing, signed out, model rejected), hold before creating any worktree or
    starting any builder. Show the error line and ask: fix the configuration (recommended), or use
