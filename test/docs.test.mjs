@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { plan } from '../src/plan.mjs';
+import { validatePolicy } from '../src/policy.mjs';
+import { validateTask } from '../src/task.mjs';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const read = path => readFileSync(resolve(root, path), 'utf8');
+const json = path => JSON.parse(read(path));
+const pages = ['README.md', ...readdirSync(join(root, 'docs')).filter(file => file.endsWith('.md')).map(file => `docs/${file}`)];
+const fences = /^ {0,3}(`{3,}|~{3,})[^\n]*\r?\n([\s\S]*?)^ {0,3}\1[ \t]*\r?$/gm;
+const withoutCode = text => text.replace(fences, '').replace(/(`+)[^\n]*?\1/g, '');
+
+function anchors(markdown) {
+  const result = new Set(), occurrences = new Map();
+  for (const [, heading] of markdown.replace(fences, '').matchAll(/^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?\r?$/gm)) {
+    const slug = heading.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-');
+    const count = occurrences.get(slug) ?? 0;
+    result.add(count ? `${slug}-${count}` : slug);
+    occurrences.set(slug, count + 1);
+  }
+  return result;
+}
+
+test('README and top-level docs point to existing local targets', () => {
+  for (const page of pages) {
+    const text = withoutCode(read(page));
+    // Inline destinations and reference definitions; external URLs are intentionally not fetched.
+    const targets = text.matchAll(/\]\(\s*(?:<([^>\n]+)>|((?:[^\s()]|\([^()]*\))+))|^ {0,3}\[[^\]\n]+\]:\s*(?:<([^>\n]+)>|(\S+))/gm);
+    for (const [, angled, bare, refAngled, refBare] of targets) {
+      const target = angled ?? bare ?? refAngled ?? refBare;
+      if (/^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(target)) continue;
+      const [path, fragment] = target.split('#', 2);
+      const dest = path ? resolve(root, dirname(page), decodeURIComponent(path.split('?')[0])) : resolve(root, page);
+      assert.ok(existsSync(dest), `${page}: missing link target ${target}`);
+      if (fragment && dest.endsWith('.md')) {
+        assert.ok(anchors(read(dest)).has(decodeURIComponent(fragment)), `${page}: missing heading ${target}`);
+      }
+    }
+  }
+});
+
+const flags = text => Array.from(text.matchAll(/--([a-z][\w-]*)/g), ([, name]) => name);
+const literals = text => Array.from(text.matchAll(/'([\w-]+)'/g), ([, name]) => name);
+
+test('fenced CLI examples only use flags accepted by their command and type', () => {
+  const cli = join(root, 'bin', 'vstack.mjs');
+  const help = execFileSync(process.execPath, [cli, '--help'], { encoding: 'utf8' });
+  const verifySource = read('src/commands/verify.mjs');
+  const attestSource = read('src/commands/attest.mjs');
+  // Read the arrays that feed parseArgs, not a second list of documented flag names.
+  const array = (text, name) => {
+    const declaration = text.match(new RegExp(`const ${name} = \\[([^\\]]*)\\]`));
+    assert.ok(declaration, `Cannot find ${name} CLI option declaration`);
+    return literals(declaration[1]);
+  };
+  const common = array(verifySource, 'common');
+  const verify = [...common, ...array(verifySource, 'verifyOnly')];
+  const gate = verify.filter(flag => !read('src/commands/gate.mjs').includes(`--${flag} is not supported by gate`));
+  const attest = [...array(attestSource, 'bindings'), ...array(attestSource, 'common')];
+  const typeFields = new Map(Array.from(attestSource.matchAll(/^  '?([a-z-]+)'?: (\[[^\n\]]*\]),$/gm),
+    ([, type, fields]) => [type, literals(fields)]));
+  const commands = new Map(Object.entries({ plan: common, verify, gate, attest }));
+  const rootFlags = ['help', 'version'].filter(flag => read('bin/vstack.mjs').includes(`'--${flag}'`));
+
+  for (const page of pages) {
+    for (const [, , block] of read(page).matchAll(fences)) {
+      for (const line of block.replace(/\\\r?\n/g, ' ').split(/\r?\n/)) {
+        const match = /^\s*(?:vstack|node\s+bin\/vstack\.mjs)\s+(\S+)(.*)$/.exec(line);
+        if (!match) continue;
+        const [, op, args] = match;
+        if ((rootFlags.includes(op.slice(2)) && op.startsWith('--') || op === '-h') && !args.trim()) continue;
+        const replayHelp = help.match(/^  vstack replay\s+--[^\n]*(?:\n {4,}[^\n]*)*/m)?.[0];
+        const supported = commands.get(op) ?? (op === 'replay' && replayHelp ? flags(replayHelp) : null);
+        if (args.trim() === '--help' && (supported || op === 'replay')) continue;
+        assert.ok(supported, `${page}: unknown or unavailable command ${op}`);
+        const type = op === 'attest' && /--type(?:=|\s+)["']?([\w-]+)/.exec(args)?.[1];
+        if (op === 'attest') assert.ok(typeFields.has(type), `${page}: unknown attestation type ${type}`);
+        const allowed = [...supported, ...(typeFields.get(type) ?? []), ...(type === 'evidence' ? ['counts'] : [])];
+        // Keep quoted values together; look for actual option tokens, not `--` inside a value.
+        for (const [token] of args.matchAll(/(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s"'])+/g)) {
+          const option = token.replace(/^(["'])(.*)\1$/, '$2').split('=', 1)[0];
+          if (!/^-{1,2}[a-z]/i.test(option)) continue;
+          assert.ok(option.startsWith('--') && allowed.includes(option.slice(2)),
+            `${page}: ${op} does not accept ${option}${type ? ` for ${type}` : ''}`);
+        }
+      }
+    }
+  }
+});
+
+test('the baseline and every example policy and task validate', () => {
+  const examples = readdirSync(join(root, 'examples'), { recursive: true });
+  for (const path of ['policies/baseline.json', ...examples.filter(file => basename(file) === 'policy.json').map(file => join('examples', file))]) {
+    assert.deepEqual(validatePolicy(json(path)), [], path);
+  }
+  for (const file of examples.filter(file => basename(file) === 'task.json')) {
+    const path = join(root, 'examples', file);
+    assert.deepEqual(validateTask(json(path)), [], relative(root, path));
+    const checks = new Set(json(join(dirname(path), 'policy.json')).checks.map(check => check.id));
+    assert.ok(json(path).criteria.every(criterion => criterion.checks.every(id => checks.has(id))), `${file}: unknown criterion check`);
+  }
+});
+
+test('the baseline raises levels for the intended paths without lowering the task', () => {
+  const policy = json('policies/baseline.json');
+  assert.ok(policy.checks.every(check => check.source === 'attested' && check.description && check.rationale));
+  const cases = [
+    [['docs/start.md'], 'V0', ['docs']],
+    [['src/widget.js'], 'V1', ['default']],
+    [['.github/workflows/ci.yml'], 'V2', ['delivery']],
+    [['deploy/service.yaml'], 'V2', ['delivery']],
+    [['apps/web/package.json'], 'V2', ['dependencies']],
+    [['apps/web/pnpm-lock.yaml'], 'V2', ['dependencies']],
+    [['db/migrations/001.sql'], 'V3', ['migrations']],
+    [['src/auth/routes.js'], 'V3', ['auth']],
+    [['src/permissions/model.js'], 'V3', ['auth']],
+    [['.vstack/policy.json', 'package-lock.json'], 'V3', ['dependencies', 'verification-policy'], ['policy-owner']],
+    [['src/sandbox/runtime.js'], 'V4', ['critical']],
+    [['docs/start.md'], 'V3', ['docs'], [], 'V3'],
+  ];
+  for (const [paths, level, rules, approvals = [], minimum = 'V0'] of cases) {
+    const result = plan({ policy, paths, task: { level: minimum, criteria: [], scope: { include: ['**'] } } });
+    assert.deepEqual(result.errors, [], paths.join(', '));
+    assert.deepEqual(result.violations, []);
+    assert.equal(result.level, level);
+    assert.deepEqual(result.rules.map(rule => rule.id), rules);
+    assert.deepEqual(result.approvals, approvals);
+  }
+});
