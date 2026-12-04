@@ -14,6 +14,29 @@
       "rationale": "Review documentation separately from behavior changes."
     },
     {
+      "id": "agent-instructions",
+      "paths": [
+        "AGENTS.md",
+        "**/AGENTS.md",
+        "CLAUDE.md",
+        "**/CLAUDE.md",
+        ".claude/**",
+        ".cursor/**",
+        ".pi/**",
+        ".codex/**",
+        ".github/copilot-instructions.md",
+        "**/skills/**/SKILL.md",
+        ".vocs/**"
+      ],
+      "level": "V3",
+      "require": [],
+      "description": "Agent instructions and harness configuration",
+      "rationale": "Agents must not rewrite their own instructions without independent review and policy-owner approval.",
+      "approvals": [
+        "policy-owner"
+      ]
+    },
+    {
       "id": "interfaces",
       "paths": [
         "**/{api,contracts,interfaces}/**"

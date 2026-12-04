@@ -111,6 +111,14 @@ test('the baseline raises levels for the intended paths without lowering the tas
   assert.ok(policy.checks.every(check => check.source === 'attested' && check.description && check.rationale));
   const cases = [
     [['docs/start.md'], 'V0', ['docs']],
+    [['AGENTS.md'], 'V3', ['docs', 'agent-instructions'], ['policy-owner']],
+    [['CLAUDE.md'], 'V3', ['docs', 'agent-instructions'], ['policy-owner']],
+    [['.claude/settings.json'], 'V3', ['agent-instructions'], ['policy-owner']],
+    ...[
+      'packages/app/AGENTS.md', 'packages/app/CLAUDE.md', '.cursor/rules/project.mdc',
+      '.pi/settings.json', '.codex/config.toml', '.github/copilot-instructions.md',
+      'skills/example/SKILL.md', 'nested/skills/group/example/SKILL.md', '.vocs/playbooks/standards.md',
+    ].map(path => [[path], 'V3', ['agent-instructions'], ['policy-owner']]),
     [['src/widget.js'], 'V1', ['default']],
     [['.github/workflows/ci.yml'], 'V2', ['delivery']],
     [['deploy/service.yaml'], 'V2', ['delivery']],
@@ -127,7 +135,7 @@ test('the baseline raises levels for the intended paths without lowering the tas
     const result = plan({ policy, paths, task: { level: minimum, criteria: [], scope: { include: ['**'] } } });
     assert.deepEqual(result.errors, [], paths.join(', '));
     assert.deepEqual(result.violations, []);
-    assert.equal(result.level, level);
+    assert.equal(result.level, level, paths.join(', '));
     assert.deepEqual(result.rules.map(rule => rule.id), rules);
     assert.deepEqual(result.approvals, approvals);
   }
