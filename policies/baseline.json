@@ -50,10 +50,14 @@
       "id": "delivery",
       "paths": [
         ".github/workflows/**",
+        ".github/actions/**",
+        ".github/CODEOWNERS",
         ".gitlab-ci.yml",
         ".circleci/**",
         "Jenkinsfile",
-        "**/{Dockerfile,compose.yml,compose.yaml}",
+        "**/Dockerfile*",
+        "**/docker-compose*.{yml,yaml}",
+        "**/compose*.{yml,yaml}",
         "{ci,deploy,deployment,infra}/**"
       ],
       "level": "V2",

@@ -121,6 +121,9 @@ test('the baseline raises levels for the intended paths without lowering the tas
     ].map(path => [[path], 'V3', ['agent-instructions'], ['policy-owner']]),
     [['src/widget.js'], 'V1', ['default']],
     [['.github/workflows/ci.yml'], 'V2', ['delivery']],
+    ...['.github/actions/setup/action.yml', '.github/CODEOWNERS', 'docker-compose.yml',
+      'services/web/Dockerfile.prod', 'containers/docker-compose.dev.yaml', 'deployments/compose.prod.yml',
+    ].map(path => [[path], 'V2', ['delivery']]),
     [['deploy/service.yaml'], 'V2', ['delivery']],
     [['apps/web/package.json'], 'V2', ['dependencies']],
     [['apps/web/pnpm-lock.yaml'], 'V2', ['dependencies']],
@@ -136,7 +139,7 @@ test('the baseline raises levels for the intended paths without lowering the tas
     assert.deepEqual(result.errors, [], paths.join(', '));
     assert.deepEqual(result.violations, []);
     assert.equal(result.level, level, paths.join(', '));
-    assert.deepEqual(result.rules.map(rule => rule.id), rules);
+    assert.deepEqual(result.rules.map(rule => rule.id), rules, paths.join(', '));
     assert.deepEqual(result.approvals, approvals);
   }
 });
