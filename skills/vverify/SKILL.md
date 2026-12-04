@@ -18,12 +18,22 @@ Apply the overlay rules in `../vcore/SKILL.md` (including `notes/vverify.md` and
    Use the remote-tracking branch named in `merge.md`, or the repo's default branch if none is named.
    Record the returned merge-base and candidate SHAs. Use a linked worktree and the main checkout's
    state directory (or pass external state); the helper refuses state inside the verified workspace.
-   Pass `--task <file>` for an existing external task; otherwise the helper generates one for project
-   policy. A plan is not proof; an empty selection is never behavioural proof.
-3. With project policy, the plan's required checks are the L0/L1 floor: **you may add, never drop**.
-   Match changed paths against `feature-map.md` for L2 runtime recipes, stand-ins and L3 areas only.
-   Without policy the map still supplies all required layers and commands; the starter engine is
-   extra advisory evidence. Run every required layer; an L2 stand-in named by the map is its proof.
+   Pass `--task <file>` for an existing external task. To generate a project task, the builder
+   sets `--implementer <id>/<family>` or `VSTACK_IMPLEMENTER` to its harness-model id and model
+   family. If generation reports `NO_REQUIRED_CHECKS`, supply an external task. A plan is not proof;
+   an empty selection is never behavioural proof.
+3. With project policy, the engine plan's required checks are the L0/L1 floor: **you may add, never
+   drop**. Match changed paths against `feature-map.md` for L2 runtime recipes, stand-ins and L3
+   areas only. Without project policy or without the CLI, pin the base and candidate SHAs and get
+   the paths for feature-map matching:
+   `git diff --name-only $(git merge-base <base-sha> <candidate-sha>) <candidate-sha>`.
+   Without project policy, if the overlay names a check-plan command, run it for those pins before
+   choosing layers. Its required checks are the floor and the map supplies the required layers and
+   commands; a starter run is extra advisory evidence. Treat `.vstack/` without `policy.json`
+   (`profile: "unknown"`, `INVALID_POLICY`) like no project policy for layer choice: use the
+   feature map and overlay, record the engine layer as a gap with the reason (never a pass), and
+   suggest adding `.vstack/policy.json` through `vsetup` onboarding. Run every required layer;
+   an L2 stand-in named by the map is its proof.
 4. No feature map: infer additional layers where needed (L0 always, L1 for behaviour, L2 for
    user-visible changes) and disclose the inference. In the playbook advisory starter profile
    (no repo overlay and no policy), run existing tests only, record gaps and always hold the PR.
@@ -41,9 +51,11 @@ Apply the overlay rules in `../vcore/SKILL.md` (including `notes/vverify.md` and
 **L1 rules**
 - Red first where a meaningful seam exists: one test, then the code that makes it pass, then the
   next — never all the tests first.
-- **Prove the regression test bites** (builder only): with project policy, use `vstack replay` from
-  the same pinned CLI, with the plan's base, candidate, task path and SHA-256, and the named check,
-  test path and test name. Without policy, use a detached scratch worktree at the pinned
+- **Prove the regression test bites** (builder only): with project policy, use
+  `node <cli.path> replay …` using `cli.path` from the helper summary and the plan's base,
+  candidate, task path and SHA-256, and the named check, test path and test name. Without project
+  policy, use the overlay's replay command if named, with the pinned baseline and candidate SHAs.
+  If none is named, use a detached scratch worktree at the pinned
   baseline (`git worktree add --detach <tmp> <base-sha>`), copy in just the new test, and remove the
   scratch worktree after the run. Record that the assertion failed for the expected reason on the
   baseline and passed on the candidate. Setup, collection and import failures are never red.
@@ -59,7 +71,8 @@ Apply the overlay rules in `../vcore/SKILL.md` (including `notes/vverify.md` and
 ## 3. Builder proof
 
 Run `node <skills>/vcore/scripts/engine.mjs verify --base-ref origin/<base> --candidate <head-sha> --state <state> --key <branch-key>`
-with the same task (or generation inputs) and confirm the pins still match the plan. Link
+with the same task (pass the plan's `task.path` via `--task` when present) and confirm the pins
+still match the plan. Link
 `saved.report` in the evidence. Run all other required layer commands, saving full output under
 `logs/`. Missing CLI or unavailable engine-required proof with policy is INCONCLUSIVE; in a starter
 repo note the missing engine evidence without dropping overlay requirements.
@@ -86,8 +99,9 @@ it, and what it can and can't run (sandboxes often can't launch GUI apps).
 - **INCONCLUSIVE** — a required layer was run by nobody, or couldn't be proven (missing runtime,
   credentials, platform). Name exactly what is missing. Don't loop on it: `vmerge` opens the PR and
   holds it with the gap named.
-- **Light path** (`trivial`, see `../vcore/SKILL.md`): the builder's own L0 run and self-review;
-  record `"path":"light"`, `"verifier":"self"`, `"sameFamily":true`.
+- **Light path** (`trivial`, see `../vcore/SKILL.md`): the builder runs L0 plus any test that reads
+  the file, and with project policy also plans and runs `engine.mjs verify` (the owner's floor).
+  Self-review and record `"path":"light"`, `"verifier":"self"`, `"sameFamily":true`.
 
 Record it, keyed to the patch:
 

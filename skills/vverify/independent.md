@@ -89,10 +89,12 @@ Don't write runs.jsonl; the lead keeps the run record.
 Worktree: <path>. Base: <base> (<sha>). Head: <sha>.
 Read the glossary in this checkout if present: <glossary path>. Newly settled terms: <terms>.
 Evidence from the builder: <path> — do not trust it; re-run it.
-Run node <skills>/vcore/scripts/engine.mjs verify yourself with the same base ref, candidate,
-external state and task (or generation inputs), but a fresh key with the suffix -verifier.
-Check that the resolved base and candidate match the brief; report your own summary and saved
-report path. Never use the builder's engine report as proof.
+Run node <skills>/vcore/scripts/engine.mjs verify yourself with the same base ref, candidate
+and external state, but a fresh key with the suffix -verifier. When there is a task, pass the
+builder's task file via --task, not a freshly generated task. If the builder generated the task,
+pass the builder's implementer via --implementer <id>/<family>, not your own identity. Check that
+base, candidate and (if present) task SHA-256 match the builder's pins so both runs bind the same
+task. Report your own summary and saved report path. Never use the builder's engine report as proof.
 Other required layers and commands (from the engine plan and feature map): <list>.
 Safety rules from the repo (never break these): <the overlay's always-hold / never-run list>.
 For each command: run it, report exit status and the decisive output lines (counts, skips).

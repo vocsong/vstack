@@ -20,9 +20,13 @@ Apply the overlay rules in `../vcore/SKILL.md` (including `notes/vmerge.md`).
   against `standards.md`.
 - Rebased on the current base, with proof refreshed as required by `vverify`. Re-run
   `node <skills>/vcore/scripts/engine.mjs plan --base-ref origin/<base> --candidate <merge-head> --state <state> --key <branch-key>`
-  against the actual merge head, using the verification task inputs. Hold if the plan or pins for
-  project policy cannot be confirmed. Without policy, note a missing CLI as an advisory gap and
-  still enforce every overlay and forge requirement.
+  against the actual merge head, passing the same `--task <file>` when verification used one.
+  Hold if the plan or pins for
+  project policy cannot be confirmed. Without project policy, note a missing CLI as an advisory
+  gap and still enforce every overlay and forge requirement. If `.vstack/` lacks `policy.json`
+  (`profile: "unknown"`, `INVALID_POLICY`), use the no-project-policy feature-map and overlay
+  rules from `vverify`, record an engine gap with the reason, never a pass, and suggest adding
+  `.vstack/policy.json` through `vsetup` onboarding.
 - Before merging, the observed remote head must equal both the verified head and the reviewed head.
   If the overlay names a readiness command, run it and record its result. Merge through its
   head-matched merge only when the overlay makes it the merge path; otherwise re-read the remote head
@@ -61,7 +65,7 @@ base. Keep the body under
 ## 4. CI, merge or hold
 
 In the playbook advisory starter profile (no repo overlay and no policy), always hold the PR.
-Otherwise use the fresh plan: `waitForHostedCi` true → dispatch the on-demand workflow with the
+Otherwise use the fresh plan's advice when available: `waitForHostedCi` true → dispatch the on-demand workflow with the
 command named under `## Hosted CI` in `merge.md` and wait for it green at the verified head (not a
 run for a different commit). If no workflow is named, hold and say why. `waitForHostedCi` false →
 do not wait for engine-advised hosted CI. Always enforce forge-required checks and the overlay's

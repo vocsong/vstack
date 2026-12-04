@@ -47,16 +47,21 @@ holds in that layer still apply unless its modern `merge.md` exists; hold if you
 
 [vverify](../skills/vverify/SKILL.md) uses [engine.mjs](../skills/vcore/scripts/engine.mjs) to plan
 and verify the committed candidate against its merge base. The helper uses an absolute
-`VSTACK_CLI` path to `vstack.mjs` when set, otherwise the first eligible `vstack` on `PATH` (the
-npm symlink on POSIX or the package beside `vstack.cmd` on Windows). It runs the entry point with
-Node, never a shell or a copy bundled beside the skills. Install the pinned CLI using
+`VSTACK_CLI` path to `vstack.mjs` when nonempty. Otherwise it skips relative and workspace `PATH`
+entries, then stops at the first executable `vstack` on POSIX or `vstack.cmd` on Windows, whether
+or not the hit resolves to an eligible npm entry point. It runs only the resolved CLI `.mjs` with
+Node, never a shim, shell or copy bundled beside the skills; `cli.path` records the pinned path. Install the pinned CLI using
 [vstack-install](../skills/vstack-install/SKILL.md). Pass external state for verification: the
 main checkout's state directory is outside a linked worktree, not outside the main checkout.
 
 Policy in the base tree selects the `project` engine profile. Its required checks are the
 L0/L1 floor; the map only supplies runtime recipes, stand-ins and L3 areas. No root `.vstack`
-entry in the base selects the advisory `starter` engine. Without policy, the map still sets the
-layers, and a modern or legacy repo overlay still sets review and merge rules. Only when there
+entry in the base selects the advisory `starter` engine. A `.vstack/` without `policy.json`
+reports `profile: "unknown"` and `INVALID_POLICY`: use the no-project-policy layer rules, record
+an engine gap with the reason (never a pass), and suggest adding `.vstack/policy.json` through
+[vsetup](../skills/vsetup/SKILL.md) onboarding. Without project policy, the map and overlay's
+named check-plan and replay commands still govern; a starter run is extra advisory evidence.
+A modern or legacy repo overlay still sets review and merge rules. Only when there
 is neither repo overlay nor policy do the playbooks use existing tests only, allow and record
 self or same-family review, and always hold the PR. Agent engine runs are advisory evidence and do
 not replace the independent re-run, review, controller decision or repo merge rules.
@@ -75,8 +80,9 @@ preparation step to add the chosen path to Git's `info/exclude` before writing. 
 absolute path explicitly as `--state` for builder commands. Once the modern directory exists,
 new files go there, but builder `status`, `watch`, `stop`, `cleanup` and `sweep` still look in both
 folders, and `vretro` still reads legacy history. `stop` refuses to guess if a builder ID exists
-in both folders for the same run. A worker that cannot write to the main checkout uses its own
-checkout's state folder and reports the paths so the lead can move the files.
+in both folders for the same run. A worker that cannot write to the main checkout uses an
+external `<os temp>/vstack-state/<repo-name>/` folder and reports the paths so the lead can move
+the files.
 
 ## Source and credits
 
