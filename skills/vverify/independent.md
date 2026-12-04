@@ -89,7 +89,11 @@ Don't write runs.jsonl; the lead keeps the run record.
 Worktree: <path>. Base: <base> (<sha>). Head: <sha>.
 Read the glossary in this checkout if present: <glossary path>. Newly settled terms: <terms>.
 Evidence from the builder: <path> — do not trust it; re-run it.
-Required layers and commands (from the feature map): <list>.
+Run node <skills>/vcore/scripts/engine.mjs verify yourself with the same base ref, candidate,
+external state and task (or generation inputs), but a fresh key with the suffix -verifier.
+Check that the resolved base and candidate match the brief; report your own summary and saved
+report path. Never use the builder's engine report as proof.
+Other required layers and commands (from the engine plan and feature map): <list>.
 Safety rules from the repo (never break these): <the overlay's always-hold / never-run list>.
 For each command: run it, report exit status and the decisive output lines (counts, skips).
 Also check: any required layer missing from the evidence; skipped or uncollected tests.

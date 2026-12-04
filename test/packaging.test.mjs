@@ -45,7 +45,9 @@ test('npm pack lists only the intended CLI package files', () => {
   assert.equal(run.status, 0, run.error?.message ?? run.stderr);
   const [tarball] = JSON.parse(run.stdout);
   const paths = tarball.files.map(({ path }) => path);
-  for (const path of ['skills/vcore/SKILL.md', 'cli/vstack.mjs', 'policies/baseline.json']) {
+  assert.ok(!paths.includes('skills/SOURCE.md'));
+  for (const path of ['skills/vcore/SKILL.md', 'skills/vcore/scripts/engine.mjs', 'docs/skills-source.md',
+    'cli/vstack.mjs', 'policies/baseline.json']) {
     assert.ok(paths.includes(path), `missing ${path}`);
   }
   const unexpected = paths.filter(path => !rootFiles.includes(path) && !trees.includes(path.split('/')[0]));

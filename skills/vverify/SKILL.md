@@ -1,6 +1,6 @@
 ---
 name: vverify
-description: Use before review or merge, or when asked to prove a change works. Takes the required layers (static, tests, runtime, formal) from the repo's feature map, proves each with saved logs, has an independent verifier on another model family re-run the proof, and records a verdict keyed to git patch-id.
+description: Use before review or merge, or when asked to prove a change works. Plans with vstack and selects required layers using the engine and the repo's feature map, proves each with saved logs, has an independent verifier on another model family re-run the proof, and records a verdict keyed to git patch-id.
 ---
 
 # vverify — prove it works
@@ -14,17 +14,19 @@ Apply the overlay rules in `../vcore/SKILL.md` (including `notes/vverify.md` and
 
 1. **Commit first** (repo conventions, the user's identity), then require a clean tree:
    `git status --porcelain` empty. The patch-id only covers committed changes.
-2. Pin the base and candidate SHAs and get their merge-base diff:
-   `git diff --name-only $(git merge-base <base-sha> <candidate-sha>) <candidate-sha>`.
-   If the overlay names a check-plan command, run it for those pins before choosing layers.
-   Required checks in the plan are the floor: **you may add, never drop**. A plan is not proof;
-   an empty selection is never behavioural proof.
-3. Match the paths against the overlay's `feature-map.md`. Every matched area lists required layers
-   and the exact commands that clear them. **Run every required layer's commands; you may add
-   layers, never drop one.** The map may name a stand-in as the L2 proof (a simulator, a browser suite) where the
-   real thing must not be driven — that stand-in is the proof.
-4. No feature map: L0 always; L1 for any behaviour change; L2 for anything user-visible; say in the
-   report that the layers were inferred.
+2. Run `node <skills>/vcore/scripts/engine.mjs plan --base-ref origin/<base> --state <state> --key <branch-key>`.
+   Use the remote-tracking branch named in `merge.md`, or the repo's default branch if none is named.
+   Record the returned merge-base and candidate SHAs. Use a linked worktree and the main checkout's
+   state directory (or pass external state); the helper refuses state inside the verified workspace.
+   Pass `--task <file>` for an existing external task; otherwise the helper generates one for project
+   policy. A plan is not proof; an empty selection is never behavioural proof.
+3. With project policy, the plan's required checks are the L0/L1 floor: **you may add, never drop**.
+   Match changed paths against `feature-map.md` for L2 runtime recipes, stand-ins and L3 areas only.
+   Without policy the map still supplies all required layers and commands; the starter engine is
+   extra advisory evidence. Run every required layer; an L2 stand-in named by the map is its proof.
+4. No feature map: infer additional layers where needed (L0 always, L1 for behaviour, L2 for
+   user-visible changes) and disclose the inference. In the playbook advisory starter profile
+   (no repo overlay and no policy), run existing tests only, record gaps and always hold the PR.
 
 ## 2. The ladder
 
@@ -39,8 +41,9 @@ Apply the overlay rules in `../vcore/SKILL.md` (including `notes/vverify.md` and
 **L1 rules**
 - Red first where a meaningful seam exists: one test, then the code that makes it pass, then the
   next — never all the tests first.
-- **Prove the regression test bites** (builder only): use the overlay's replay command if named,
-  with pinned baseline and candidate SHAs. Otherwise use a detached scratch worktree at the pinned
+- **Prove the regression test bites** (builder only): with project policy, use `vstack replay` from
+  the same pinned CLI, with the plan's base, candidate, task path and SHA-256, and the named check,
+  test path and test name. Without policy, use a detached scratch worktree at the pinned
   baseline (`git worktree add --detach <tmp> <base-sha>`), copy in just the new test, and remove the
   scratch worktree after the run. Record that the assertion failed for the expected reason on the
   baseline and passed on the candidate. Setup, collection and import failures are never red.
@@ -55,7 +58,11 @@ Apply the overlay rules in `../vcore/SKILL.md` (including `notes/vverify.md` and
 
 ## 3. Builder proof
 
-Run every required layer, saving each command's full output under the state folder's `logs/`.
+Run `node <skills>/vcore/scripts/engine.mjs verify --base-ref origin/<base> --candidate <head-sha> --state <state> --key <branch-key>`
+with the same task (or generation inputs) and confirm the pins still match the plan. Link
+`saved.report` in the evidence. Run all other required layer commands, saving full output under
+`logs/`. Missing CLI or unavailable engine-required proof with policy is INCONCLUSIVE; in a starter
+repo note the missing engine evidence without dropping overlay requirements.
 Write `evidence/<branch-key>.md`: head SHA, base SHA, each command, exit status, the decisive output
 lines, log paths, screenshot paths, the fails-before proof, and anything not verified with the
 reason.
@@ -68,7 +75,9 @@ it, and what it can and can't run (sandboxes often can't launch GUI apps).
 
 ## 5. Verdict
 
-- **VERIFIED** — every required layer is green, each either re-run by the verifier (`verified`) or,
+- **VERIFIED** — with project policy the engine outcome must be PASS or PASS_WITH_EXCEPTIONS
+  (name the waiver); the starter outcome is informative only. Every required layer is green, each
+  either re-run by the verifier (`verified`) or,
   only where the verifier's environment can't run it (a sandbox that can't launch the app), run by the
   builder with logged evidence (`builder-only`). This is the one exception to the independent re-run;
   the verdict line names builder-only layers so the reader sees it.
@@ -92,8 +101,10 @@ PowerShell the pipe must run inside `cmd /c`: a PowerShell pipe re-encodes the d
 and yields a different id.
 
 Write `verdicts/<branch-key>.json`:
-`{"verdict":"VERIFIED","path":"full","patchId":"…","head":"<sha>","base":"<sha>","layers":{"L0":"verified","L1":"verified","L2":"builder-only"},"verifier":"<harness>/<model>","sameFamily":false,"evidence":"<path>","ts":"…"}`
+`{"verdict":"VERIFIED","path":"full","patchId":"…","head":"<sha>","base":"<sha>","layers":{"L0":"verified","L1":"verified","L2":"builder-only"},"verifier":"<harness>/<model>","sameFamily":false,"evidence":"<path>","engine":{"profile":"project","advisory":true,"outcome":"PASS","exit":0,"report":"<saved.report>","hostedCi":{"level":"none","rules":[]}},"ts":"…"}`
 (here L2 couldn't run in the verifier's sandbox and the builder's logged run stands in).
+Use the independent engine run for the verdict's `engine` fields, or the builder's for the light
+path. Use `null` for an unavailable report and name the gap; this evidence is always advisory.
 
 Where the overlay asks for it, also record each check's result in its portable verification
 record format.

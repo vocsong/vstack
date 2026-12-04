@@ -31,6 +31,11 @@ merge. Squash-merge into `main` when all of these hold:
 
 Every other change merges on 1 and 2 alone.
 
+## Hosted CI
+
+Dispatch `AEVF self-check` with `gh workflow run ci.yml --repo vocsong/vstack --ref <branch>`.
+Wait for ubuntu, windows and macos to be green at the verified head.
+
 ## Always hold
 
 - Changes to `LICENSE` or the v1.0 specification PDF.

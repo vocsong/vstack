@@ -207,16 +207,25 @@ describe('bundled v* playbook skills', hostTimeout, () => {
     assert.notEqual(glossary, undefined);
   });
 
-  test('every relative reference between skills resolves', () => {
-    const broken           = [];
-    for (const name of vSkills) {
-      for (const file of markdownFiles(path.join(skillsDir, name))) {
-        for (const target of relativeTargets(readFileSync(file, 'utf8'))) {
-          const resolved = path.resolve(path.dirname(file), target);
-          if (!resolved.startsWith(skillsDir + path.sep) || !existsSync(resolved)) {
-            broken.push(`${path.relative(root, file)} -> ${target}`);
-          }
-        }
+  test('documents the engine helper and places source records outside skills', () => {
+    for (const file of ['skills/vcore/SKILL.md', 'skills/vverify/SKILL.md', 'skills/vmerge/SKILL.md',
+      'skills/vsetup/SKILL.md', 'docs/playbooks.md']) {
+      assert.match(readFileSync(path.join(root, file), 'utf8'), /engine\.mjs/, file);
+    }
+    assert.match(readFileSync(path.join(skillsDir, 'vmerge/SKILL.md'), 'utf8'), /waitForHostedCi/);
+    assert.equal(existsSync(path.join(skillsDir, 'SOURCE.md')), false);
+    assert.equal(existsSync(path.join(root, 'docs/skills-source.md')), true);
+    for (const file of markdownFiles(skillsDir)) {
+      assert.doesNotMatch(readFileSync(file, 'utf8').replace(/\s+/g, ' '),
+        /does not (?:change verification in this version|wire .*?engine)|engine (?:isn't|is not) wired/i, file);
+    }
+  });
+
+  test('relative Markdown links in skills and playbook docs resolve', () => {
+    const broken = [];
+    for (const file of [...markdownFiles(skillsDir), path.join(root, 'docs/playbooks.md'), path.join(root, 'docs/skills-source.md')]) {
+      for (const target of relativeTargets(readFileSync(file, 'utf8'))) {
+        if (!existsSync(path.resolve(path.dirname(file), target))) broken.push(`${path.relative(root, file)} -> ${target}`);
       }
     }
     assert.deepEqual(broken, []);

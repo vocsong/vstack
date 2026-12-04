@@ -43,17 +43,25 @@ When none fits, say so and work normally; note the gap in the run record so `vre
    `notes/<skill>.md` (extra steps or rules for one skill, applied on top of its body) and
    `overrides/<skill>.md` (replaces one skill's body entirely; keep these vcore rules unless it
    says otherwise). For `vfeature`, set `Builder: <harness> · <model> · <thinking>` in
-   `notes/vfeature.md` to override the bundled builder default. `.vstack/policy.json` is not a
-   playbook overlay file and does not change verification in this version.
-4. **No overlay?** Continue with bundled defaults, infer commands from the repo's docs (AGENTS.md,
-   CLAUDE.md, CONTRIBUTING, package scripts), hold instead of merging, and suggest `vsetup` once in
-   the report.
+   `notes/vfeature.md` to override the bundled builder default. Policy is not overlay content.
+4. **Select the verification profiles.** Run the pinned CLI through `node <skills>/vcore/scripts/engine.mjs`
+   (see `vverify`). The base tree selects the engine profile: `.vstack/policy.json` → `project`;
+   no root `.vstack` entry → `starter`. A root `.vstack` without a valid policy does not fall back to
+   the engine starter. Agent engine runs are always advisory evidence, not a controller decision,
+   independent re-run, review or permission to merge. With policy, engine checks are the L0/L1 floor
+   and the map supplies L2 recipes, stand-ins and L3 areas; without policy, the map still picks
+   layers and engine output is extra evidence. A missing CLI makes engine-required layers
+   INCONCLUSIVE with policy; without policy it is a noted evidence gap, not a blocker by itself.
+   A modern or legacy repo overlay keeps its own rules even with the engine starter. **No repo
+   overlay and no policy?** Use the advisory starter profile for playbooks: run existing tests only,
+   allow and record self or same-family review, always hold the PR, and suggest onboarding once.
 5. **Write a start line** to the run record (below) so an abandoned run still leaves a trace.
 
 ## Size and the light path
 
 - **trivial** — no behaviour change at all: typo, copy, comment, docs, formatting, a config value
-  nothing reads at runtime. Light path: commit, run L0 plus any test that reads the file, self-review
+  nothing reads at runtime. Light path: commit, plan and verify through the engine, run required
+  L0/L1 checks (including any test that reads the file), self-review
   against `standards.md`, write a verdict with `"path":"light"` (see `../vverify/SKILL.md` §5), then
   `vmerge`. No independent verifier, no cross-family reviewers. A one-line *behaviour* fix is not
   trivial — it is `small` and keeps its regression test.

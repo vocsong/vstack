@@ -42,7 +42,9 @@ Only what the repo can't tell you, one question at a time, with your recommendat
 Use the repo overlay selected by vcore when refreshing, including the legacy fallback.
 For a new overlay, write to `.vstack/`.
 
-**`feature-map.md`** — areas → paths → required layers → exact commands:
+**`feature-map.md`** — with `.vstack/policy.json`, keep only runtime recipes, stand-ins and L3
+areas here; L0/L1 checks live in the policy. Without policy, map areas → paths → required layers →
+exact commands:
 
 ```markdown
 | Area | Paths | Layers | Commands |
@@ -72,8 +74,9 @@ the owner's repos belong in the personal overlay (`~/.vstack/`, with the vcore f
 
 Run every area's commands end to end once, saving the logs. A map that has never been run is a
 guess. Fix what fails. The overlay changes agent instructions, not the product, so it takes the light
-path: commit, write a light-path verdict whose evidence is this map run (`../vverify/SKILL.md` §5),
-self-review, then open it as a PR through `../vmerge/SKILL.md`.
+path: commit, then run `engine.mjs plan` and `engine.mjs verify` once on that overlay commit using
+vverify's pinned base and external state. Write a light-path verdict with the map run and engine
+report (`../vverify/SKILL.md` §5), self-review, then open it as a PR through `../vmerge/SKILL.md`.
 
 ## Refresh mode
 

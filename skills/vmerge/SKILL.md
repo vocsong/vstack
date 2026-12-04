@@ -18,7 +18,11 @@ Apply the overlay rules in `../vcore/SKILL.md` (including `notes/vmerge.md`).
 - Review passed under [vreview](../vreview/SKILL.md#rounds-and-convergence). An incomplete review
   holds the PR (§4). A light-path verdict (`"path":"light"`) needs only the builder's self-review
   against `standards.md`.
-- Rebased on the current base, with proof refreshed as required by `vverify`.
+- Rebased on the current base, with proof refreshed as required by `vverify`. Re-run
+  `node <skills>/vcore/scripts/engine.mjs plan --base-ref origin/<base> --candidate <merge-head> --state <state> --key <branch-key>`
+  against the actual merge head, using the verification task inputs. Hold if the plan or pins for
+  project policy cannot be confirmed. Without policy, note a missing CLI as an advisory gap and
+  still enforce every overlay and forge requirement.
 - Before merging, the observed remote head must equal both the verified head and the reviewed head.
   If the overlay names a readiness command, run it and record its result. Merge through its
   head-matched merge only when the overlay makes it the merge path; otherwise re-read the remote head
@@ -48,14 +52,22 @@ base. Keep the body under
   undo);
 - the verdict line: `Verdict: <VERIFIED|INCONCLUSIVE> · patch-id <id> · <layers> · verifier <who>` —
   all from the verdict file: the layers actually required and their state (e.g. `L0 L1 L2:builder-only`,
-  or `L0 · light path · self-review`);
+  or `L0 · light path · self-review`); append `· engine <profile>/<outcome> · hostedCi.level <level>`
+  from the verdict (say unavailable rather than inventing a result);
 - the evidence (commands and results; screenshots for UI);
 - gate-integrity flags and the blast-radius rung, if any;
 - what was not verified and why; review notes left for later.
 
 ## 4. CI, merge or hold
 
-Wait for required CI. If it fails, work in this order — conflicts, then review threads, then CI:
+In the playbook advisory starter profile (no repo overlay and no policy), always hold the PR.
+Otherwise use the fresh plan: `waitForHostedCi` true → dispatch the on-demand workflow with the
+command named under `## Hosted CI` in `merge.md` and wait for it green at the verified head (not a
+run for a different commit). If no workflow is named, hold and say why. `waitForHostedCi` false →
+do not wait for engine-advised hosted CI. Always enforce forge-required checks and the overlay's
+own CI rules: the overlay can add CI, never drop it.
+
+If required CI fails, work in this order — conflicts, then review threads, then CI:
 - a failure in this diff's area → fix it in the PR (re-verify);
 - a test failing that the diff doesn't touch → re-run that job once; if it passes, note the flake
   in the PR; if it fails again, treat it as real;
