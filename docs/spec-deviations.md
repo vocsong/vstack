@@ -13,4 +13,4 @@ The [v1.0 PDF](AEVF_v1.0_Agentic_Engineering_Verification_Framework.pdf) describ
 - **Git ownership coverage:** `safe.directory` handling was exercised with Git's ownership test switch, not a genuinely foreign-owned checkout.
 - **Isolation:** the tamper tripwire is not a sandbox. It does not isolate subprocesses, the network, ignored files or secrets. Read the [threat model](threat-model.md) before running code you don't trust.
 
-Replay and baseline inventory land with S4; see the [operator guide](operator-guide.md#replay-and-inventory-land-with-s4).
+See the [operator guide](operator-guide.md#replay-and-baseline-inventory) for replay and baseline inventory.

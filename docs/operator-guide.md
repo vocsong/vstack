@@ -33,9 +33,35 @@ Path globs are repo-relative, use `/` on all platforms, match dotfiles and suppo
 - **`needs`, `attestedBy` and `procedure`:** `--available` replaces the default platform capability (`windows` on Windows, otherwise Node's platform name). A `run` check with an unavailable need cannot run; use signed evidence from a role in `attestedBy`. For an always-external check, use `source: "attested"`, `attestedBy` and a `procedure` that tells the operator what to execute or inspect. A procedure is not executed by vstack.
 - **`waivable`:** only explicit `true` allows an authorized `waiver` to mark the check `WAIVED`. A waiver alone does not clear scope violations, reviews or rule approvals; if nothing else blocks the run, the outcome is `PASS_WITH_EXCEPTIONS` (exit 6).
 
-### Replay and inventory (land with S4)
+### Replay and baseline inventory
 
-The current S5 checkout still has a `replay` stub (`NOT_IMPLEMENTED`) and does not implement baseline inventory. Leave `inventory` unset or `"off"` until S4 is present. S4's [contract](specs/2026-12-03-aevf-combined-engine.md) calls for `vstack replay` to run selected tests against a detached base with candidate tests overlaid and on the candidate. It confirms assertion red then green, not a setup or import failure. `inventory: "baseline"` compares a check against the base without overlaying the candidate tests; `TEST_REMOVED` or `TEST_SUPPRESSED` fails unless the corresponding test name is authorized in `task.testChanges.removed` or `.suppressed`. `INVENTORY_BASELINE_UNAVAILABLE` blocks. Check `links` will name up to 20 repo-relative directories such as `node_modules` to link into the detached base; links are removed before the worktree. Only link trusted dependencies. Baseline-inventory carry requires the same base under the S4 contract.
+`vstack replay` runs one planned `--check` on a detached base with candidate test files overlaid, then runs the same check on the candidate. The check must be runnable here and use `junit`, `json` or `tap`. Supply one or more distinct `--test` paths to regular files in the candidate (literal repo-relative paths, not globs), and the exact `--name` from the parsed report. The files are copied onto the base; they are not filters and do not change the check's argv.
+
+Use the same trusted workspace, commit and task inputs as `plan`. Replay also accepts `--policy-from-base PATH` or `--policy FILE --policy-sha256 HASH`, `--available a,b`, and optional `--logs DIR` outside the workspace. Repeat `--link DIR` to override the check's `links` list. Example with a check ID of `unit` and a Node JUnit test named `regression`:
+
+```sh
+vstack replay --workspace "$WORKSPACE" --base "$BASE" --candidate "$HEAD_SHA" \
+  --task "$TASK" --task-sha256 "$TASK_SHA" --policy "$POLICY" --policy-sha256 "$POLICY_SHA" \
+  --check unit --test regression.test.mjs --name 'test > regression' --link deps --logs "$LOG_DIR"
+```
+
+The JSON includes `result`, `binding`, `baseline`, `candidate` and `reasons`. Replay has its own exit codes:
+
+| Exit | Result |
+| ---: | --- |
+| 0 | `CONFIRMED`: the name occurs once on each side, fails in a nonzero failing base run and passes on the candidate. The candidate check as a whole may still be non-passing (reported as `CANDIDATE_NOT_PASSING`). |
+| 1 | `INCONCLUSIVE`: valid invocation but no qualifying red/green proof, for example base setup or collection failure, a missing or ambiguous name, or the test already passing on the base. |
+| 2 | Invalid input or rejected plan; JSON reports `INCONCLUSIVE` without check results. |
+
+Replay does not replace verification or review. See [report format limitations](spec-deviations.md).
+
+For **baseline inventory**, set `inventory: "baseline"` on a runnable test check with a parsed report; unset or `"off"` disables it. During fresh `verify`, vstack runs the same check on the detached base **without** the candidate overlay and compares exact test names and occurrence counts:
+
+- `TEST_REMOVED` (FAIL): a previously passing occurrence is missing. Authorize it with the exact name in the pinned task's `testChanges.removed`.
+- `TEST_SUPPRESSED` (FAIL): a previously passing occurrence became a new skip or todo. Authorize it in `testChanges.suppressed`. List the name once per authorized occurrence. An authorized skip or todo can only clear that specific test-summary failure if the process exited zero, enough tests actually passed, and all other reported outcomes are authorized skips or todos.
+- `INVENTORY_BASELINE_UNAVAILABLE` (BLOCKED): usable inventory could not be obtained on one side, or evidence was offered without the required comparison. An independent ERROR may still take exit precedence. Signed carry for an inventory check must match both the base and the task digest as well as the usual fingerprints; ordinary evidence attestations do not substitute for the comparison.
+
+For both features, `links` names up to 20 distinct, non-nested, literal repo-relative directories (for example `node_modules`). Targets must resolve to directories inside the candidate workspace, with no existing destination on the detached base. vstack removes the links before removing the worktree. Link only trusted, disposable dependencies: the links are writable, and the base run can modify ignored files in the workspace. See the [threat model](threat-model.md).
 
 ## Keys and attestations
 

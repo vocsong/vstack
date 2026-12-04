@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
@@ -44,14 +43,12 @@ test('README and top-level docs point to existing local targets', () => {
   }
 });
 
-const flags = text => Array.from(text.matchAll(/--([a-z][\w-]*)/g), ([, name]) => name);
 const literals = text => Array.from(text.matchAll(/'([\w-]+)'/g), ([, name]) => name);
 
 test('fenced CLI examples only use flags accepted by their command and type', () => {
-  const cli = join(root, 'bin', 'vstack.mjs');
-  const help = execFileSync(process.execPath, [cli, '--help'], { encoding: 'utf8' });
   const verifySource = read('src/commands/verify.mjs');
   const attestSource = read('src/commands/attest.mjs');
+  const replaySource = read('src/commands/replay.mjs');
   // Read the arrays that feed parseArgs, not a second list of documented flag names.
   const array = (text, name) => {
     const declaration = text.match(new RegExp(`const ${name} = \\[([^\\]]*)\\]`));
@@ -64,20 +61,22 @@ test('fenced CLI examples only use flags accepted by their command and type', ()
   const attest = [...array(attestSource, 'bindings'), ...array(attestSource, 'common')];
   const typeFields = new Map(Array.from(attestSource.matchAll(/^  '?([a-z-]+)'?: (\[[^\n\]]*\]),$/gm),
     ([, type, fields]) => [type, literals(fields)]));
-  const commands = new Map(Object.entries({ plan: common, verify, gate, attest }));
+  const replay = [...array(replaySource, 'common'), ...array(replaySource, 'local')];
+  const commands = new Map(Object.entries({ plan: common, verify, gate, attest, replay }));
   const rootFlags = ['help', 'version'].filter(flag => read('bin/vstack.mjs').includes(`'--${flag}'`));
 
-  for (const page of pages) {
+  const seen = new Set();
+  for (const page of [...pages, 'examples/vocs-code/ac18-run.md', 'skills/vstack/SKILL.md']) {
     for (const [, , block] of read(page).matchAll(fences)) {
       for (const line of block.replace(/\\\r?\n/g, ' ').split(/\r?\n/)) {
         const match = /^\s*(?:vstack|node\s+bin\/vstack\.mjs)\s+(\S+)(.*)$/.exec(line);
         if (!match) continue;
         const [, op, args] = match;
         if ((rootFlags.includes(op.slice(2)) && op.startsWith('--') || op === '-h') && !args.trim()) continue;
-        const replayHelp = help.match(/^  vstack replay\s+--[^\n]*(?:\n {4,}[^\n]*)*/m)?.[0];
-        const supported = commands.get(op) ?? (op === 'replay' && replayHelp ? flags(replayHelp) : null);
-        if (args.trim() === '--help' && (supported || op === 'replay')) continue;
+        const supported = commands.get(op);
         assert.ok(supported, `${page}: unknown or unavailable command ${op}`);
+        if (args.trim() === '--help') continue;
+        seen.add(op);
         const type = op === 'attest' && /--type(?:=|\s+)["']?([\w-]+)/.exec(args)?.[1];
         if (op === 'attest') assert.ok(typeFields.has(type), `${page}: unknown attestation type ${type}`);
         const allowed = [...supported, ...(typeFields.get(type) ?? []), ...(type === 'evidence' ? ['counts'] : [])];
@@ -91,6 +90,7 @@ test('fenced CLI examples only use flags accepted by their command and type', ()
       }
     }
   }
+  assert.ok(seen.has('replay'), 'No replay example exercised CLI flag validation');
 });
 
 test('the baseline and every example policy and task validate', () => {

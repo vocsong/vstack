@@ -25,7 +25,7 @@ The base commit selects the applied policy in base mode. The controller, not the
 | `vstack verify` | Run checks, evaluate evidence and print a JSON decision. |
 | `vstack attest` | Sign a review, evidence statement, waiver or approval. |
 | `vstack gate` | Decide using eligible signed evidence without running checks. |
-| `vstack replay` | Prove a test goes red on the base and green on the candidate (lands with S4). |
+| `vstack replay` | Check that a named test goes red on the base and green on the candidate. See [replay flags and exit codes](docs/operator-guide.md#replay-and-baseline-inventory). |
 
 ```sh
 node bin/vstack.mjs --help
