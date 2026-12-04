@@ -114,10 +114,13 @@ test('the baseline raises levels for the intended paths without lowering the tas
     [['AGENTS.md'], 'V3', ['docs', 'agent-instructions'], ['policy-owner']],
     [['CLAUDE.md'], 'V3', ['docs', 'agent-instructions'], ['policy-owner']],
     [['.claude/settings.json'], 'V3', ['agent-instructions'], ['policy-owner']],
+    ...['GEMINI.md', 'CLAUDE.local.md'].map(path => [[path], 'V3', ['docs', 'agent-instructions'], ['policy-owner']]),
     ...[
       'packages/app/AGENTS.md', 'packages/app/CLAUDE.md', '.cursor/rules/project.mdc',
       '.pi/settings.json', '.codex/config.toml', '.github/copilot-instructions.md',
       'skills/example/SKILL.md', 'nested/skills/group/example/SKILL.md', '.vocs/playbooks/standards.md',
+      '.cursorrules', '.windsurfrules', '.clinerules', 'packages/app/.claude/settings.json',
+      '.github/instructions/app.instructions.md', '.github/prompts/review.prompt.md', '.mcp.json',
     ].map(path => [[path], 'V3', ['agent-instructions'], ['policy-owner']]),
     [['src/widget.js'], 'V1', ['default']],
     [['.github/workflows/ci.yml'], 'V2', ['delivery']],
