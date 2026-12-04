@@ -83,7 +83,7 @@ overlay layer wins (see vcore). The announce line names the builder and where th
    logs under `<state>/logs/`. Only register branches this run created (including repeat attempts
    on the same branch). The launcher returns the absolute status path; see the JSON below.
 3. **Monitor.** On Pi, call `builder_watch` with the state folder and run id after dispatch and
-   return to the conversation. Outside Vocs Code, copy `vfeature/pi/builder-wake.ts` into
+   return to the conversation. If the host app (for example Vocs Code) doesn't already provide the watcher, copy `vfeature/pi/builder-wake.ts` into
    `~/.pi/agent/extensions/` once and install `vcore` in Pi's global skills directory if it isn't
    already there. The extension re-arms the watcher until all builders settle. To stop watching
    without stopping builders, call `builder_unwatch` with the same state folder and run id.

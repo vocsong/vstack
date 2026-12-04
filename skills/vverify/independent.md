@@ -12,8 +12,7 @@ reviewer selection and launch commands, follow [vreview](../vreview/SKILL.md#dis
 | Gemini (Antigravity, Pi on Google) | Claude | Codex |
 | Other | Claude | Codex |
 
-Options are an installed CLI (`claude`, `codex`, `pi`, `gemini` on PATH) or, inside Vocs Code, a session
-on another harness. **No different-family option:** use a fresh agent on your own harness (no shared
+Options are an installed CLI (`claude`, `codex`, `pi`, `gemini` on PATH) or a session on another harness if the host app (for example Vocs Code) supports it. **No different-family option:** use a fresh agent on your own harness (no shared
 context), record `"sameFamily": true` and say so.
 
 ## Run it

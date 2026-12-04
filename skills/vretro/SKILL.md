@@ -58,6 +58,6 @@ Keep a table: rule → what enforces it (structure / check / test / text).
 Present the proposals ranked by impact, each with the evidence (run ids, PRs, CI runs) and the exact
 diff or the slice it becomes. Apply only what the user approves:
 - bundled skill changes → `notes/<skill>.md` (additive) or `overrides/<skill>.md` in the personal or
-  repo overlay — never edit the synced bundled copy — plus a note for upstreaming into Vocs Code;
+  repo overlay — never edit the synced bundled copy — plus a note for upstreaming into vstack;
 - overlay changes → a PR in the repo;
 - larger work → a spec through `../vspec/SKILL.md`, architecture through `../varchitect/SKILL.md`.
