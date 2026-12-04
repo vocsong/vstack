@@ -37,7 +37,10 @@ Only what the repo can't tell you, one question at a time, with your recommendat
 - Where do specs and decisions live, if not `docs/specs/`?
 - Anything the playbooks must never do in this repo?
 
-## 3. Write `.vocs/playbooks/`
+## 3. Write the repo overlay
+
+Use the repo overlay selected by vcore when refreshing, including the legacy fallback.
+For a new overlay, write to `.vstack/`.
 
 **`feature-map.md`** — areas → paths → required layers → exact commands:
 
@@ -63,7 +66,7 @@ merge method, merge policy (`## Policy: auto` or `## Policy: hold`), the always-
 post-merge steps and cleanup quirks.
 
 Leave `formal/`, `notes/` and `overrides/` empty unless the owner asked for them. Rules shared by all
-the owner's repos belong in the personal overlay (`~/.vocs/playbooks/`), not copied per repo.
+the owner's repos belong in the personal overlay (`~/.vstack/`, with the vcore fallback), not copied per repo.
 
 ## 4. Prove the map
 

@@ -42,7 +42,7 @@ counterexample as a bug (`../vbugfix/SKILL.md`). Never weaken the property to ma
 
 ## 4. Register it
 
-Write `.vocs/playbooks/formal/<area>.md`:
+Write `formal/<area>.md` under the repo overlay selected by vcore (use `.vstack/` for a new overlay):
 
 ```markdown
 # <area>

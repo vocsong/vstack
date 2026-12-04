@@ -32,12 +32,17 @@ When none fits, say so and work normally; note the gap in the run record so `vre
    The **main checkout** is the parent of `git rev-parse --path-format=absolute --git-common-dir`;
    state files live there so they survive worktree removal.
 3. **Load the overlay**, in this order, each layer adding to the one before; on a conflict the
-   later layer wins: bundled skill → `~/.vocs/playbooks/` (personal) → `.vocs/playbooks/` in the
-   repo. Files: `feature-map.md`, `standards.md`, `merge.md`, `formal/*.md`,
+   later layer wins: bundled skill → `~/.vstack/` (personal) → `.vstack/` in the repo. If
+   `~/.vstack/` is absent, use `~/.vocs/playbooks/` instead. If the repo's `.vstack/` has no
+   playbook overlay files, use `.vocs/playbooks/` instead, without editing it or mixing the two
+   repo layers. From the repo root, run `node <skills>/vcore/scripts/overlay.mjs` to list the
+   existing personal and repo overlay roots in order as JSON (`<skills>` is the installed skills
+   directory). Playbook overlay files are `feature-map.md`, `standards.md`, `merge.md`, Markdown under `formal/`,
    `notes/<skill>.md` (extra steps or rules for one skill, applied on top of its body) and
    `overrides/<skill>.md` (replaces one skill's body entirely; keep these vcore rules unless it
    says otherwise). For `vfeature`, set `Builder: <harness> · <model> · <thinking>` in
-   `notes/vfeature.md` to override the bundled builder default.
+   `notes/vfeature.md` to override the bundled builder default. `.vstack/policy.json` is not a
+   playbook overlay file and does not change verification in this version.
 4. **No overlay?** Continue with bundled defaults, infer commands from the repo's docs (AGENTS.md,
    CLAUDE.md, CONTRIBUTING, package scripts), hold instead of merging, and suggest `vsetup` once in
    the report.
