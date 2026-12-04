@@ -19,6 +19,8 @@ const frameLimit = 16 * 1024;
 const responseLimit = 64 * 1024;
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const only = (v, keys) => object(v) && Object.keys(v).every(k => keys.includes(k));
+// MCP parameter metadata is an optional object, never a source of dispatch or trust inputs.
+const metaOK = p => !Object.hasOwn(p, '_meta') || object(p._meta);
 const idOK = id => Number.isSafeInteger(id) || (typeof id === 'string' && id.length <= 128);
 const infoOK = v => object(v) && typeof v.name === 'string' && typeof v.version === 'string';
 
@@ -59,27 +61,29 @@ export function serve(input, output, controller, { version, signal } = {}) {
       }
       const p = m.params;
       if (id === null) {
-        if (m.method === 'notifications/initialized' && phase === 'initializing' && (p === undefined || object(p))) phase = 'ready';
-        if (m.method === 'notifications/cancelled' && active && only(p, ['requestId', 'reason']) &&
+        if (m.method === 'notifications/initialized' && phase === 'initializing' &&
+            (p === undefined || (object(p) && metaOK(p)))) phase = 'ready';
+        if (m.method === 'notifications/cancelled' && active && only(p, ['requestId', 'reason', '_meta']) && metaOK(p) &&
             (p.reason === undefined || typeof p.reason === 'string') && p.requestId === active.id) active.abort.abort();
         return;
       }
       if (active?.id === id) return stop(); // Ambiguous request ID cannot be answered safely.
       if (m.method === 'initialize') {
-        if (phase !== 'new' || !object(p) || !infoOK(p.clientInfo) || !object(p.capabilities) ||
+        if (phase !== 'new' || !object(p) || !metaOK(p) || !infoOK(p.clientInfo) || !object(p.capabilities) ||
             typeof p.protocolVersion !== 'string' || !p.protocolVersion.length) return error(id, -32602, 'Invalid initialization');
         phase = 'initializing';
         return result(id, { protocolVersion, capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'vstack', version } });
       }
-      if (m.method === 'ping') return p === undefined || object(p) ? result(id, {}) : error(id, -32602, 'Invalid ping');
+      if (m.method === 'ping') return p === undefined || (object(p) && metaOK(p)) ? result(id, {}) : error(id, -32602, 'Invalid ping');
       if (phase !== 'ready') return error(id, -32002, 'Server not initialized');
       if (m.method === 'tools/list') {
-        if (p !== undefined && !only(p, ['_meta'])) return error(id, -32602, 'Invalid list parameters');
+        if (p !== undefined && (!only(p, ['_meta']) || !metaOK(p))) return error(id, -32602, 'Invalid list parameters');
         return result(id, toolList());
       }
       if (m.method !== 'tools/call') return error(id, -32601, 'Method not found');
-      if (!only(p, ['name', 'arguments', '_meta']) || !tools.has(p.name) ||
-          (Object.hasOwn(p, '_meta') && !object(p._meta))) return error(id, -32602, 'Invalid tool call');
+      if (!only(p, ['name', 'arguments', '_meta']) || !metaOK(p) || !tools.has(p.name)) {
+        return error(id, -32602, 'Invalid tool call');
+      }
       const args = p.arguments === undefined ? {} : p.arguments;
       if (!only(args, ['candidate']) || (p.name === 'verify' && !Object.hasOwn(args, 'candidate')) ||
           (Object.hasOwn(args, 'candidate') && !validCandidate(args.candidate))) return error(id, -32602, 'Invalid tool arguments');

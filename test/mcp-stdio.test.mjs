@@ -37,7 +37,7 @@ const fixtures = (ctx, { partial = false } = {}) => {
   const pidFile = join(root, 'check.pid');
   const calls = join(root, 'calls');
   const check = { id: 'lint', kinds: ['lint'], level: 'V0', source: 'run', inputs: ['input.txt'],
-    argv: ['node', '-e', `const fs=require('node:fs'); fs.appendFileSync(process.argv[3],'run\\n'); console.log(${JSON.stringify(sentinel)}); const m=fs.readFileSync(process.argv[1],'utf8'); if(m==='wait'){fs.writeFileSync(process.argv[2], String(process.pid));setInterval(()=>{},1000)} else process.exitCode=m==='pass'?0:1;`, mode, pidFile, calls],
+    argv: ['node', '-e', `const fs=require('node:fs'); fs.appendFileSync(process.argv[3],'run\\n'); console.log(${JSON.stringify(sentinel)}); const m=fs.readFileSync(process.argv[1],'utf8'); if(m==='wait'){fs.writeFileSync(process.argv[2], String(process.pid));const hold=setInterval(()=>{if(fs.readFileSync(process.argv[1],'utf8')==='pass')clearInterval(hold)},100)} else process.exitCode=m==='pass'?0:1;`, mode, pidFile, calls],
     timeoutMs: 30000, report: 'exit' };
   const checks = partial ? [{ ...check, id: 'first', argv: ['node', '-e', `require('node:fs').appendFileSync(process.argv[1], 'first\\n')`, calls] }, check] : [check];
   const policy = { version: 2, protected: [], rules: [], fallback: { id: 'fallback', level: 'V0', require: checks.map(c => c.id) }, checks, keys: [] };
@@ -114,6 +114,26 @@ test('real stdio loads controller, plans the approved check and binds the protec
   assert.deepEqual(view(plan).checks.map(x => x.id), ['lint']);
   assert.equal(view(plan).binding.base, f.base);
   assert.equal(view(plan).binding.candidate, f.candidate);
+});
+
+test('supported MCP params accept opaque metadata objects but reject other metadata shapes', async ctx => {
+  const f = fixtures(ctx), c = connect(f);
+  const _meta = { candidate: 'not a commit', base: sentinel, argv: [null, 42] };
+  const init = { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'fixture', version: '1' } };
+  assert.equal((await c.request('initialize', { ...init, _meta: [] })).error?.code, -32602);
+  assert.equal((await c.request('initialize', { ...init, _meta })).result?.protocolVersion, '2025-11-25');
+  c.send({ method: 'notifications/initialized', params: { _meta: false } });
+  assert.equal((await c.request('tools/list')).error?.code, -32002);
+  c.send({ method: 'notifications/initialized', params: { _meta } });
+  assert.equal((await c.request('ping', { _meta: 'invalid' })).error?.code, -32602);
+  assert.deepEqual((await c.request('ping', { _meta })).result, {});
+  assert.equal((await c.request('tools/list', { _meta: null })).error?.code, -32602);
+  assert.deepEqual((await c.request('tools/list', { _meta })).result, (await c.request('tools/list')).result);
+  assert.equal((await c.request('tools/call', { name: 'plan', _meta: 7 })).error?.code, -32602);
+  const plan = view(await c.request('tools/call', { name: 'plan', _meta }));
+  assert.equal(plan.binding.base, f.base);
+  assert.equal(plan.binding.candidate, f.candidate);
+  assert.equal(existsSync(f.calls), false);
 });
 
 test('protocol rejects malformed frames and trust overrides without running work', async ctx => {
@@ -238,6 +258,78 @@ test('hook reader distrusts dirty state, changed pins/ref/HEAD, and corrupt or m
   assert.equal(view(await c.call('verify', { candidate: next })).completed, true);
   const nextRecord = JSON.parse(readFileSync(recordFiles(f, next).record));
   assert.notEqual(nextRecord.report.checks[0].inputsSha256, JSON.parse(original).report.checks[0].inputsSha256);
+});
+
+test('stdio cancellation honors optional metadata without taking request identity from it', async ctx => {
+  const f = fixtures(ctx), c = connect(f);
+  await c.init();
+  const { record } = recordFiles(f);
+  const lock = join(f.cfg.stateRoot, hash(realpathSync.native(f.workspace)), 'verify.lock');
+  const start = id => c.send({ id, method: 'tools/call', params: { name: 'verify', arguments: { candidate: f.candidate } } });
+  const cancel = params => c.send({ method: 'notifications/cancelled', params });
+  const status = async () => view(await c.call('status'));
+  start('completed');
+  const response = await c.next();
+  assert.equal(response.id, 'completed');
+  const completed = view(response);
+  assert.equal(completed.completed, true);
+  assert.equal(completed.outcome, 'PASS');
+  assert.equal((await status()).state, 'fresh');
+
+  writeFileSync(f.mode, 'wait');
+  start('still-running');
+  const unaffected = await waitForPid(f.pidFile);
+  assert.equal(process.kill(unaffected, 0), true);
+  assert.equal(existsSync(lock), true);
+  for (const _meta of [null, [], 'not an object', 7, false]) cancel({ requestId: 'still-running', _meta });
+  cancel({ requestId: 'still-running', reason: 42, _meta: {} });
+  cancel({ requestId: 'still-running', unexpected: true, _meta: {} });
+  cancel({ requestId: 'unknown', _meta: { requestId: 'still-running' } });
+  cancel({ _meta: { requestId: 'still-running' } });
+  cancel({ requestId: 'completed', _meta: { requestId: 'still-running' } });
+  assert.deepEqual((await c.request('ping')).result, {});
+  writeFileSync(f.mode, 'pass'); // No invalid notification can suppress this real verify reply.
+  const unaffectedReply = await Promise.race([c.next(), sleep(15000, null, { ref: false })]);
+  assert.ok(unaffectedReply, 'verify did not respond after malformed or unrelated cancellations');
+  assert.equal(unaffectedReply.id, 'still-running');
+  assert.equal(view(unaffectedReply).completed, true);
+  assert.equal((await status()).state, 'fresh');
+  rmSync(f.pidFile);
+
+  for (const [i, extra] of [{}, { _meta: {} }, {
+    reason: 'fixture cancellation', _meta: { requestId: 'completed', extension: [null, { path: sentinel }] },
+  }].entries()) {
+    const prior = readFileSync(record, 'utf8');
+    assert.equal(JSON.parse(prior).report.outcome, 'PASS');
+    writeFileSync(f.mode, 'wait');
+    const requestId = `cancel-${i}`;
+    start(requestId);
+    const pid = await waitForPid(f.pidFile);
+    assert.equal(process.kill(pid, 0), true);
+    assert.equal(existsSync(lock), true);
+    cancel({ requestId, ...extra });
+    const deadline = Date.now() + 15000;
+    while (existsSync(lock) && Date.now() < deadline) await sleep(25);
+    assert.equal(existsSync(lock), false, `cancellation with params ${JSON.stringify(extra)} left the writer lock held`);
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    assert.deepEqual((await c.request('ping')).result, {}); // No response for the notification or cancelled request.
+    const stale = await status();
+    assert.equal(stale.state, 'stale');
+    assert.ok(stale.reasons.includes('VERIFY_PENDING'));
+    assert.deepEqual(stale.binding, completed.binding);
+    assert.equal(readFileSync(record, 'utf8'), prior);
+    rmSync(f.pidFile);
+
+    writeFileSync(f.mode, 'pass');
+    const restored = view(await c.call('verify', { candidate: f.candidate }));
+    assert.equal(restored.outcome, 'PASS');
+    assert.equal(restored.completed, true);
+    const fresh = await status();
+    assert.equal(fresh.state, 'fresh');
+    assert.deepEqual(fresh.binding, completed.binding);
+  }
+  c.child.stdin.end();
+  assert.deepEqual(await c.exit, [0, null]);
 });
 
 async function waitForPid(file) {
