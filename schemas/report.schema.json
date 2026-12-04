@@ -8,7 +8,7 @@
     "schemaVersion": { "const": 2 }, "vstack": { "type": "string" },
     "binding": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/binding" }] },
     "policySource": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/policySource" }] },
-    "profile": { "enum": ["project", "starter"] },
+    "profile": { "enum": ["project", "starter", "unknown"] },
     "advisory": { "type": "boolean" },
     "runtime": {
       "type": "object", "additionalProperties": false, "required": ["node", "platform", "arch", "git"],

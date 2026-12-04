@@ -2,7 +2,7 @@ import { createHash, createPublicKey } from 'node:crypto';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import schema from '../schemas/policy.schema.json' with { type: 'json' };
 import starter from '../policies/starter.json' with { type: 'json' };
-import { readBlob } from './git.mjs';
+import { git, readBlob, treeEntry } from './git.mjs';
 import { validateGlob } from './glob.mjs';
 import { workspacePath } from './workspace-path.mjs';
 
@@ -170,34 +170,47 @@ export function parseJSON(bytes) {
   catch { throw new Error('input must be valid UTF-8 JSON'); }
 }
 
-export function loadPolicy({ cwd, base, policyFile, policySha256, policyFromBase, allowStarter = false }) {
-  const pinned = policyFile !== undefined || policySha256 !== undefined;
-  if (pinned && policyFromBase !== undefined) throw new Error('choose exactly one policy source');
-  let bytes, digest, source;
-  if (pinned) {
+/** Select the source before validating it, so failed loads retain the intended profile. */
+export function selectPolicySource({ cwd, base, policyFile, policySha256, policyFromBase, allowStarter }) {
+  if (policyFile !== undefined || policySha256 !== undefined) return { mode: 'pinned' };
+  if (policyFromBase !== undefined) return { mode: 'base', path: policyFromBase };
+  const entry = treeEntry(cwd, base, repoPolicyPath);
+  if (entry?.type === 'blob' && ['100644', '100755'].includes(entry.mode)) {
+    return { mode: 'base', path: repoPolicyPath, blob: entry.blob };
+  }
+  // Look at the committed root entries, not the worktree or only the policy path.
+  // Latin-1 preserves arbitrary filename bytes while matching the ASCII name.
+  const hasVstack = git(cwd, 'ls-tree', '-z', '--name-only', base).toString('latin1').split('\0')
+    .some(name => name.toLowerCase() === '.vstack');
+  if (hasVstack) return { mode: 'base', path: repoPolicyPath, incomplete: true };
+  return allowStarter === true ? { mode: 'starter', path: 'policies/starter.json' } : { mode: 'base', path: repoPolicyPath };
+}
+
+export function loadPolicy(options, selected = selectPolicySource(options)) {
+  const { cwd, base, policyFile, policySha256, policyFromBase } = options;
+  const { mode, path, incomplete, blob } = selected;
+  let bytes, source;
+  if (mode === 'pinned') {
+    if (policyFromBase !== undefined) throw new Error('choose exactly one policy source');
     const input = readPinned(cwd, policyFile, policySha256, 'policy');
     bytes = input.bytes;
-    digest = input.sha256;
-    source = { mode: 'pinned', path: input.path };
+    source = { mode, path: input.path };
+  } else if (mode === 'starter') {
+    bytes = Buffer.from(JSON.stringify(starter));
+    source = selected;
   } else {
-    const path = policyFromBase ?? repoPolicyPath;
+    if (incomplete) throw new Error('`.vstack/` exists without a policy — run `vstack onboard` or add `.vstack/policy.json`');
     if (!path || /[\\\x00-\x1f\x7f-\x9f]/u.test(path) || path.split('/').some(part => !part || part === '.' || part === '..')) {
       throw new Error('base policy path must be a literal repo-relative path');
     }
-    const entry = readBlob(cwd, base, path);
-    if (!entry) {
-      if (!allowStarter || policyFromBase !== undefined) throw new Error(`AEVF policy not found in base at ${path}`);
-      bytes = Buffer.from(JSON.stringify(starter));
-      source = { mode: 'starter', path: 'policies/starter.json' };
-    } else {
-      bytes = entry.bytes;
-      if (bytes.length > maxBytes) throw new Error('base policy exceeds 256 KiB');
-      source = { mode: 'base', path, blob: entry.blob };
-    }
-    digest = sha256(bytes);
+    const entry = blob ? { blob, bytes: git(cwd, 'cat-file', 'blob', blob) } : readBlob(cwd, base, path);
+    if (!entry) throw new Error(`AEVF policy not found in base at ${path}`);
+    bytes = entry.bytes;
+    if (bytes.length > maxBytes) throw new Error('base policy exceeds 256 KiB');
+    source = { mode, path, blob: entry.blob };
   }
   const policy = parseJSON(bytes);
   const errors = validatePolicy(policy);
   if (errors.length) throw new InputError(errors);
-  return { policy, bytes, sha256: digest, source };
+  return { policy, bytes, sha256: sha256(bytes), source };
 }

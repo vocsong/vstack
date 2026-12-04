@@ -60,7 +60,7 @@ export function profileFields(profile = 'project') {
 export function plan({ policy, task, paths, available, candidatePolicy, profile }) {
   const errors = [], rules = [];
   if (profile === 'starter' && !policy.checks.length) {
-    errors.push({ code: 'STARTER_NO_CHECKS', detail: 'No supported checks discovered in the candidate tree.' });
+    errors.push({ code: 'STARTER_NO_CHECKS', detail: 'No supported checks discovered in the base or candidate tree.' });
   }
   const violations = pathViolations(policy, paths, task.scope);
   const covered = new Set();

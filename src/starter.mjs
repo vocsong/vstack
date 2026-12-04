@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { readBlob, treeEntry } from './git.mjs';
+import { git, treeEntry } from './git.mjs';
 import { parseJSON, requireOutside } from './policy.mjs';
 
 const scripts = [['lint', 'lint'], ['typecheck', 'types'], ['types', 'types'], ['build', 'build'], ['test', 'build']];
@@ -10,8 +10,8 @@ function npmEntry(cwd) {
   const candidates = ['node_modules/npm/bin/npm-cli.js', '../lib/node_modules/npm/bin/npm-cli.js', '../share/nodejs/npm/bin/npm-cli.js']
     .map(path => resolve(bin, path));
   const entry = candidates.find(path => statSync(path, { throwIfNoEntry: false })?.isFile());
-  // Keep the check if npm is missing, so verification cannot pass by omitting it.
-  return requireOutside(cwd, entry ?? candidates[0]);
+  // Keep the intended argv for planning, but don't invoke it if npm is absent.
+  return entry ? { path: requireOutside(cwd, entry), missing: false } : { path: candidates[0], missing: true };
 }
 
 function check(id, kind, argv, path, test = false) {
@@ -21,48 +21,63 @@ function check(id, kind, argv, path, test = false) {
       'Run the existing project script without adding dependencies or a project policy.' };
 }
 
-/** Inspect regular root files from the candidate commit, never the live filesystem. */
-export function discoverStarter(cwd, candidate) {
-  const checks = [], reasons = [];
-  function inspect(path, action) {
-    try { action(); }
-    catch (error) { reasons.push({ code: 'INVALID_STARTER_INPUT', detail: `${path}: ${error.message}` }); }
+function manifestScripts(bytes) {
+  if (bytes.length > 256 * 1024) throw new Error('manifest exceeds 256 KiB');
+  const manifest = parseJSON(bytes);
+  const object = value => value && typeof value === 'object' && !Array.isArray(value);
+  if (!object(manifest) || (Object.hasOwn(manifest, 'scripts') && !object(manifest.scripts))) {
+    throw new Error('expected an object manifest and, if present, an object scripts field');
   }
-  inspect('package.json', () => {
-    const entry = readBlob(cwd, candidate, 'package.json');
-    if (!entry) return;
-    if (entry.bytes.length > 256 * 1024) throw new Error('manifest exceeds 256 KiB');
-    const manifest = parseJSON(entry.bytes);
-    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest) ||
-        (Object.hasOwn(manifest, 'scripts') && (!manifest.scripts || typeof manifest.scripts !== 'object' || Array.isArray(manifest.scripts)))) {
-      throw new Error('expected an object manifest and, if present, an object scripts field');
+  const names = scripts.map(([name]) => name).filter(name => Object.hasOwn(manifest.scripts ?? {}, name));
+  for (const name of names) {
+    if (typeof manifest.scripts[name] !== 'string' || !manifest.scripts[name].trim()) {
+      throw new Error(`scripts.${name} must be a nonempty string`);
     }
-    let npm;
+  }
+  return names.includes('typecheck') ? names.filter(name => name !== 'types') : names;
+}
+
+/** Union of regular root markers in the base and candidate commits, never the live filesystem. */
+export function discoverStarter(cwd, base, candidate) {
+  const checks = [], reasons = [], missingTools = new Map();
+  const roots = [['base', base], ['candidate', candidate]];
+  function marker(revision, commit, path) {
+    const entry = treeEntry(cwd, commit, path);
+    if (!entry) return null;
+    if (entry.type === 'blob' && ['100644', '100755'].includes(entry.mode)) return entry;
+    invalid(revision, path, 'must be a regular Git blob');
+    return null;
+  }
+  function invalid(revision, path, detail) {
+    reasons.push({ code: 'INVALID_STARTER_INPUT', detail: `${revision} ${path}: ${detail}` });
+  }
+  const discoveredScripts = new Set();
+  for (const [revision, commit] of roots) {
+    const entry = marker(revision, commit, 'package.json');
+    if (!entry) continue;
+    const bytes = git(cwd, 'cat-file', 'blob', entry.blob);
+    try { for (const name of manifestScripts(bytes)) discoveredScripts.add(name); }
+    catch (error) { invalid(revision, 'package.json', error.message); }
+  }
+  if (discoveredScripts.size) {
+    const npm = npmEntry(cwd);
     for (const [name, kind] of scripts) {
-      if (!Object.hasOwn(manifest.scripts ?? {}, name)) continue;
-      if (typeof manifest.scripts[name] !== 'string' || !manifest.scripts[name].trim()) {
-        reasons.push({ code: 'INVALID_STARTER_INPUT', detail: `package.json: scripts.${name} must be a nonempty string` });
-        continue;
-      }
-      if (name === 'types' && checks.some(check => check.id === 'npm-typecheck')) continue;
-      checks.push(check(`npm-${name}`, kind, ['node', npm ??= npmEntry(cwd), 'run', name], 'package.json', name === 'test'));
+      if (!discoveredScripts.has(name)) continue;
+      const id = `npm-${name}`;
+      checks.push(check(id, kind, ['node', npm.path, 'run', name], 'package.json', name === 'test'));
+      if (npm.missing) missingTools.set(id, 'npm JS entry (npm-cli.js) was not found next to the Node installation');
     }
-  });
-  const regular = path => {
-    const entry = treeEntry(cwd, candidate, path);
-    return entry?.type === 'blob' && ['100644', '100755'].includes(entry.mode);
-  };
-  for (const [id, markers, argv] of [
+  }
+  for (const [id, paths, argv] of [
     ['pytest', ['pyproject.toml', 'pytest.ini'], ['python', '-m', 'pytest', '-q']],
     ['go-test', ['go.mod'], ['go', 'test', './...']],
     ['cargo-test', ['Cargo.toml'], ['cargo', 'test']],
   ]) {
-    inspect(markers[0], () => {
-      const marker = markers.find(regular);
-      if (marker) checks.push(check(id, 'build', argv, marker, true));
-    });
+    // Check all markers for diagnostics, even when one already supplies the check.
+    const present = paths.filter(path => roots.map(([revision, commit]) => marker(revision, commit, path)).some(Boolean));
+    if (present.length) checks.push(check(id, 'build', argv, present[0], true));
   }
-  return { checks, reasons };
+  return { checks, reasons, missingTools };
 }
 
 export function starterTask(checks) {

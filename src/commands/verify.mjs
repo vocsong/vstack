@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util';
 import { blankReport, reportExitCode, verifyCandidate } from '../verify.mjs';
 
 // Replay uses the strict default; verify/gate and plan opt into starter discovery.
-export function parseOptions(raw, verification = false, allowStarter = verification) {
+export function parseOptions(raw, verification = false, allowStarter = false) {
   const common = ['workspace', 'base', 'candidate', 'policy-from-base', 'policy', 'policy-sha256', 'task', 'task-sha256', 'available'];
   const verifyOnly = ['logs', 'runner-key', 'runner-key-id', 'attestations', 'carry'];
   const repeated = new Set(['attestations', 'carry']);
@@ -28,7 +28,7 @@ export function parseOptions(raw, verification = false, allowStarter = verificat
 
 export default async function run(raw, { signal } = {}) {
   let report;
-  try { report = await verifyCandidate({ ...parseOptions(raw, true), signal }); }
+  try { report = await verifyCandidate({ ...parseOptions(raw, true, true), signal }); }
   catch (error) {
     report = blankReport();
     report.reasons.push({ code: 'INVALID_INPUT', detail: error.message });

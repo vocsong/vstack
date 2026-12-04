@@ -4,7 +4,7 @@ import { parseOptions } from './verify.mjs';
 export default async function run(raw) {
   let report;
   try {
-    const options = parseOptions(raw, true);
+    const options = parseOptions(raw, true, true);
     if (options.logsDir !== undefined) throw new Error('--logs is not supported by gate');
     report = await verifyCandidate({ ...options, execute: false });
   } catch (error) {
