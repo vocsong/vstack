@@ -83,7 +83,7 @@ test('starts detached, publishes the record before executing and sends the brief
   assert.equal(Number.isFinite(record.processStartedAt), true);
   // Linux boot time and POSIX ps have only second precision.
   assert.ok(Math.abs(record.processStartedAt - Date.parse(record.startedAt)) < 2000);
-  await retry(() => assert.partialDeepStrictEqualread('done', { status: 'done', summary: 'build this' }), 4000);
+  await retry(() => assert.partialDeepStrictEqual(read('done'), { status: 'done', summary: 'build this' }), 4000);
   assert.match(readFileSync(log, 'utf8'), /build this\r?\nstderr marker/);
 });
 
@@ -192,7 +192,7 @@ testEach([
     assert.equal((record)['leadCwd'], leadCwd);
   }
   expectAttribution();
-  await retry(() => assert.matchcli('status', /dead\s+failed/), 6000);
+  await retry(() => assert.match(cli('status'), /dead\s+failed/), 6000);
   const settled = read('dead');
   assert.equal(typeof settled.endedAt, 'string');
   assert.ok(settled.summary.includes('exited'));
@@ -215,7 +215,7 @@ test('counts a new live descendant as activity for a silent log, but still stall
   amend('hang', { logGrewAt: quiet.toISOString() });
   utimesSync(log, quiet, quiet);
   writeFileSync(trigger, '');
-  await retry(() => assert.equalexistsSync(pidFile, true), 4000);
+  await retry(() => assert.equal(existsSync(pidFile), true), 4000);
   assert.match(cli('status'), /hang\s+running/);
   assert.equal(readFileSync(log, 'utf8'), '');
   assert.ok(Date.parse(read('hang').logGrewAt) > quiet.getTime() + 15 * 60_000);
@@ -270,7 +270,7 @@ test('watches the first transition, using the minimum estimate then clamping the
   watcher.stderr.on('data', (chunk) => { errors += chunk; });
   watcher.stdout.on('data', (chunk) => { output += chunk; });
   try {
-    await retryassert.ok(((() => output).includes('1 min')), 5000);
+    await retry(() => assert.ok(output.includes('1 min')), 5000);
     watcher.kill();
     await exited;
     const quick = spawn(process.execPath, [script, 'watch', '--state', state, '--run', run, '--interval-min', '0.002']);
@@ -358,7 +358,7 @@ testEach(['stop', 'cleanup'], '%s stops only recorded children with matching sta
     return stat.status === 0 && !stat.stdout.trim().startsWith('Z');
   };
   try {
-    await retry(() => assert.equalexistsSync(pidFile, true), 4000);
+    await retry(() => assert.equal(existsSync(pidFile), true), 4000);
     children = JSON.parse(readFileSync(pidFile, 'utf8'));
     const [matching, reused] = children;
     assert.ok(matching > 1);
@@ -366,7 +366,7 @@ testEach(['stop', 'cleanup'], '%s stops only recorded children with matching sta
     assert.match(cli('status'), /dead\s+running/);
     assert.ok(children.every(pid => read('dead').children.some(child => child.pid === pid && typeof child.startTime === 'string')));
     writeFileSync(trigger, '');
-    await retry(() => assert.matchcli('status', /dead\s+failed/), 8000);
+    await retry(() => assert.match(cli('status'), /dead\s+failed/), 8000);
     // The dead supervisor left live descendants behind: the record says so rather than looking finished.
     assert.match(read('dead').summary, /2 descendant process\(es\) still running/);
     amend('dead', { children: read('dead').children.map((child                                    ) =>
@@ -376,7 +376,7 @@ testEach(['stop', 'cleanup'], '%s stops only recorded children with matching sta
     const result = action === 'stop' ? invoke(action, '--id', 'dead') : invoke(action);
     assert.equal(result.status, 0, result.error?.message ?? (result.stderr || result.stdout));
     assert.match(result.stdout, /Stopped dead|dead: stopped/);
-    await retry(() => assert.equalalive(matching, false), 3500);
+    await retry(() => assert.equal(alive(matching), false), 3500);
     assert.equal(alive(reused), true);
   } finally {
     writeFileSync(trigger, '');
@@ -409,7 +409,7 @@ test('stop kills descendants spawned since the last poll, deepest first, so noth
     assert.match(cli('status'), /hang\s+running/);
     const recorded = read('hang').children.map((child                 ) => child.pid);
     writeFileSync(trigger, '');
-    await retryassert.equal((() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').length > 0, true), 5000);
+    await retry(() => assert.equal(existsSync(pidFile) && readFileSync(pidFile, 'utf8').length > 0, true), 5000);
     tree = JSON.parse(readFileSync(pidFile, 'utf8'));
     assert.equal(tree.every((pid) => pid > 1 && !recorded.includes(pid) && alive(pid)), true);
     const supervisor = read('hang').pid;
