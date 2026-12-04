@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "protected": [],
+  "rules": [],
+  "fallback": {
+    "id": "starter",
+    "level": "V0",
+    "require": [],
+    "approvals": [],
+    "ci": "none",
+    "description": "Run discovered checks in a project without a base policy.",
+    "rationale": "Give advisory local feedback without claiming project-specific verification."
+  },
+  "checks": [],
+  "keys": []
+}

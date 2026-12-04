@@ -3,11 +3,13 @@
   "title": "AEVF report",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schemaVersion", "vstack", "binding", "policySource", "runtime", "startedAt", "finishedAt", "level", "paths", "plan", "proposals", "hostedCi", "checks", "criteria", "attestations", "outcome", "reasons"],
+  "required": ["schemaVersion", "vstack", "binding", "policySource", "profile", "advisory", "runtime", "startedAt", "finishedAt", "level", "paths", "plan", "proposals", "hostedCi", "checks", "criteria", "attestations", "outcome", "reasons"],
   "properties": {
     "schemaVersion": { "const": 2 }, "vstack": { "type": "string" },
     "binding": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/binding" }] },
     "policySource": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/policySource" }] },
+    "profile": { "enum": ["project", "starter"] },
+    "advisory": { "type": "boolean" },
     "runtime": {
       "type": "object", "additionalProperties": false, "required": ["node", "platform", "arch", "git"],
       "properties": { "node": { "type": "string" }, "platform": { "type": "string" }, "arch": { "type": "string" }, "git": { "$ref": "#/$defs/nullableString" } }
@@ -71,7 +73,7 @@
     },
     "policySource": {
       "type": "object", "additionalProperties": false, "required": ["mode", "path"],
-      "properties": { "mode": { "enum": ["pinned", "base"] }, "path": { "type": "string" }, "blob": { "$ref": "#/$defs/oid" } }
+      "properties": { "mode": { "enum": ["pinned", "base", "starter"] }, "path": { "type": "string" }, "blob": { "$ref": "#/$defs/oid" } }
     },
     "plan": {
       "type": "object", "additionalProperties": false, "required": ["checks", "rules", "approvals", "reviews"],

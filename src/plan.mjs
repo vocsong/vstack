@@ -48,9 +48,20 @@ export function pathViolations(policy, paths, scope) {
   return violations;
 }
 
+export const noHostedCi = () => ({ level: 'none', rules: [] });
+
+export function profileFields(profile = 'project') {
+  const advisory = profile === 'starter';
+  return { profile, advisory, reasons: advisory ? [{ code: 'PROJECT_NOT_ONBOARDED',
+    detail: 'Advisory — project not onboarded. Run vstack onboard to set up project verification.' }] : [] };
+}
+
 /** candidatePolicy is advisory: a candidate copy, a repo-copy comparison, or null. */
-export function plan({ policy, task, paths, available, candidatePolicy }) {
+export function plan({ policy, task, paths, available, candidatePolicy, profile }) {
   const errors = [], rules = [];
+  if (profile === 'starter' && !policy.checks.length) {
+    errors.push({ code: 'STARTER_NO_CHECKS', detail: 'No supported checks discovered in the candidate tree.' });
+  }
   const violations = pathViolations(policy, paths, task.scope);
   const covered = new Set();
   for (const rule of policy.rules) {
@@ -84,5 +95,6 @@ export function plan({ policy, task, paths, available, candidatePolicy }) {
     risk >= 2 ? [{ role: 'reviewer', agentAllowed: risk <= levels.indexOf(policy.independence?.agentReviewMaxLevel ?? 'V3') }] : [];
   const ciLevel = ciLevels[Math.max(0, ...rules.map(rule => ciLevels.indexOf(rule.ci ?? 'none')))];
   const hostedCi = { level: ciLevel, rules: rules.filter(rule => (rule.ci ?? 'none') === ciLevel).map(rule => rule.id) };
-  return { level, checks, rules, approvals, reviews, hostedCi, criteria, proposals: proposalsFor(policy, candidatePolicy), violations, errors };
+  return { ...profileFields(profile), level, checks, rules, approvals, reviews, hostedCi, criteria,
+    proposals: proposalsFor(policy, candidatePolicy), violations, errors };
 }

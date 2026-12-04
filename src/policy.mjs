@@ -1,6 +1,7 @@
 import { createHash, createPublicKey } from 'node:crypto';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import schema from '../schemas/policy.schema.json' with { type: 'json' };
+import starter from '../policies/starter.json' with { type: 'json' };
 import { readBlob } from './git.mjs';
 import { validateGlob } from './glob.mjs';
 import { workspacePath } from './workspace-path.mjs';
@@ -169,7 +170,7 @@ export function parseJSON(bytes) {
   catch { throw new Error('input must be valid UTF-8 JSON'); }
 }
 
-export function loadPolicy({ cwd, base, policyFile, policySha256, policyFromBase }) {
+export function loadPolicy({ cwd, base, policyFile, policySha256, policyFromBase, allowStarter = false }) {
   const pinned = policyFile !== undefined || policySha256 !== undefined;
   if (pinned && policyFromBase !== undefined) throw new Error('choose exactly one policy source');
   let bytes, digest, source;
@@ -184,11 +185,16 @@ export function loadPolicy({ cwd, base, policyFile, policySha256, policyFromBase
       throw new Error('base policy path must be a literal repo-relative path');
     }
     const entry = readBlob(cwd, base, path);
-    if (!entry) throw new Error(`AEVF policy not found in base at ${path}`);
-    bytes = entry.bytes;
-    if (bytes.length > maxBytes) throw new Error('base policy exceeds 256 KiB');
+    if (!entry) {
+      if (!allowStarter || policyFromBase !== undefined) throw new Error(`AEVF policy not found in base at ${path}`);
+      bytes = Buffer.from(JSON.stringify(starter));
+      source = { mode: 'starter', path: 'policies/starter.json' };
+    } else {
+      bytes = entry.bytes;
+      if (bytes.length > maxBytes) throw new Error('base policy exceeds 256 KiB');
+      source = { mode: 'base', path, blob: entry.blob };
+    }
     digest = sha256(bytes);
-    source = { mode: 'base', path, blob: entry.blob };
   }
   const policy = parseJSON(bytes);
   const errors = validatePolicy(policy);
