@@ -17,6 +17,8 @@ The demo verifies two commits in a disposable repository: one `PASS`, then one i
 
 The base commit selects the applied policy in base mode. The controller, not the implementing agent, chooses the base from a protected branch or merge target the implementer cannot write to (for example, by computing `git merge-base origin/main <candidate>`). Only changes from base to candidate are proposals. If no such trusted branch or target exists, use an owner-pinned external policy.
 
+Agents submit only the candidate ID; local checks are advisory. Only report PASS when the trusted controller's result for that exact candidate is exit 0; a pass is not merge permission.
+
 ## Commands
 
 | Command | What it does |
