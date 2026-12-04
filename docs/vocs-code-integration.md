@@ -43,7 +43,7 @@ Run the pinned `plan` and `verify` invocations in the [operator guide](operator-
 }
 ```
 
-The report ended with `"outcome": "PASS"` and `"reasons": []`. This proves the Windows planning and report-ingestion path, not Vocs Code's production readiness or the untouched checks. Raw builder evidence: `s5-ac18-rerun.log`.
+The report ended with `"outcome": "PASS"` and `"reasons": []`. This proves the Windows planning and report-ingestion path, not Vocs Code's production readiness or the untouched checks. See the [sanitized AC-18 run record](../examples/vocs-code/ac18-run.md) for the commands and results.
 
 ## Adoption in v0.3
 
