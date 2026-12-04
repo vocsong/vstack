@@ -40,7 +40,7 @@ Agents submit only the candidate ID; local checks are advisory. Only report PASS
 | `vstack replay` | Check that a named test goes red on the base and green on the candidate. See [replay flags and exit codes](docs/operator-guide.md#replay-and-baseline-inventory). |
 
 ```sh
-node bin/vstack.mjs --help
+node cli/vstack.mjs --help
 ```
 
 | Exit | Outcome |

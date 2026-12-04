@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { sha256 } from '../src/policy.mjs';
 import { linkTargets, withWorktree } from '../src/worktree.mjs';
 
-const cli = fileURLToPath(new URL('../bin/vstack.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../cli/vstack.mjs', import.meta.url));
 const file = 'regression.test.mjs';
 
 function fixture(t, oldSource, { defaults = false, reporter = 'junit', extraTests = '' } = {}) {

@@ -10,7 +10,7 @@ import { decide } from '../src/gate.mjs';
 import { signAttestation, signReport, verifyReport } from '../src/attest.mjs';
 import { sha256 } from '../src/policy.mjs';
 
-const cli = fileURLToPath(new URL('../bin/vstack.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../cli/vstack.mjs', import.meta.url));
 const kinds = ['build', 'lint', 'types', 'unit', 'regression', 'integration', 'contract', 'negative', 'security', 'resilience', 'formal', 'fault', 'release'];
 const counts = { tests: 1, pass: 1, fail: 0, skipped: 0, todo: 0, cancelled: 0 };
 const runCheck = { id: 'run', kinds: ['lint'], level: 'V0', source: 'run', inputs: ['input.txt'],

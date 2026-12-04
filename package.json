@@ -3,14 +3,14 @@
   "version": "0.2.0",
   "type": "module",
   "license": "MIT",
-  "files": ["bin", "src", "schemas", "standards", "policies", "skills", "docs", "examples", "LICENSE", "README.md"],
+  "files": ["cli", "src", "schemas", "standards", "policies", "skills", "docs", "examples", "LICENSE", "README.md"],
   "description": "Evidence gates for agentic engineering",
   "keywords": ["pi-package"],
   "pi": {
     "skills": ["./skills"]
   },
   "bin": {
-    "vstack": "bin/vstack.mjs"
+    "vstack": "cli/vstack.mjs"
   },
   "engines": {
     "node": ">=22"

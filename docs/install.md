@@ -4,7 +4,7 @@ Use Node.js 22+ and Git 2.31+. Install the playbooks in your harness, then insta
 separately outside the project. Review the package source before trusting it.
 
 **The vstack CLI is not yet published to npm.** The npm commands below are for an approved
-release after publication. To try the CLI today, use `node bin/vstack.mjs --help` from a
+release after publication. To try the CLI today, use `node cli/vstack.mjs --help` from a
 trusted checkout or run the [demo](../README.md#try-it-in-60-seconds).
 
 ## Claude Code
@@ -42,12 +42,30 @@ source under `skills/vfeature/pi/` as an extension from this package.
 
 ## CLI pin and CI
 
-Follow the [vstack-install skill](../skills/vstack-install/SKILL.md). The global npm install form
-is `npm install -g vstack@<version>`. Before installing, compare
-`npm view vstack@<version> dist.integrity` with the trusted lockfile or release pin. Verify the
-downloaded tarball against that pin and install those exact bytes. Check `vstack --version` to
-confirm the harness is using that installation.
+Get the exact approved version and SHA-512 integrity pin from a trusted tooling lockfile or
+release record. Compare `npm view "vstack@<version>" dist.integrity` against that pin. Stop if
+the lookup fails or the pin is missing or different. This checks metadata, not the tarball.
 
-CI uses the same exact version and integrity from protected tooling configuration. Use the same
-verified tarball or a trusted lockfile and `npm ci` outside the candidate checkout. Do not put
-an engine copy in the project.
+In a fresh scratch directory **outside the project**, replace `<version>` with the approved
+version and run:
+
+```sh
+npm pack "vstack@<version>" --ignore-scripts
+node -e "const {createHash}=require('node:crypto'); const {readFileSync}=require('node:fs'); console.log('sha512-'+createHash('sha512').update(readFileSync(process.argv[1])).digest('base64'))" "./vstack-<version>.tgz"
+```
+
+Only continue if both commands succeed and the printed integrity matches the trusted pin
+exactly. Install that same verified tarball without fetching it again:
+
+```sh
+npm install -g --offline --ignore-scripts "./vstack-<version>.tgz"
+vstack --version
+```
+
+Confirm the harness resolves this installation and prints the approved version, then remove
+the scratch directory. See the [vstack-install skill](../skills/vstack-install/SKILL.md) for
+more detail.
+
+CI uses the same exact version and integrity from protected tooling configuration. Install the
+verified tarball as above, or run `npm ci --ignore-scripts` in a trusted tooling directory with
+the matching lockfile, outside the candidate checkout. Do not put an engine copy in the project.

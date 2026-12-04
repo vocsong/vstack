@@ -12,7 +12,7 @@ import { resolveExecutable } from '../src/exec.mjs';
 import { git, withGitRun } from '../src/git.mjs';
 
 const windows = process.platform === 'win32';
-const cli = fileURLToPath(new URL('../bin/vstack.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../cli/vstack.mjs', import.meta.url));
 function fixture(ctx, { attributes = false } = {}) {
   const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'tripwire-'));
   ctx.after(() => rmSync(root, { recursive: true, force: true }));

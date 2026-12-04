@@ -35,7 +35,7 @@ its own scripts.
    and check accepts optional `description` and `rationale` strings (≤ 2000 chars), carried into
    the plan and report unchanged.
 8. The product is **vstack** (Vocs stack), repo `vocsong/vstack`. AEVF is the framework and
-   specification it implements. Identifiers: CLI `vstack` (`bin/vstack.mjs`), npm package `vstack`,
+   specification it implements. Identifiers: CLI `vstack` (`cli/vstack.mjs`), npm package `vstack`,
    repo config `.vstack/`, signature domain `vstack-attestation-v2`. Docs and schema titles use
    "AEVF policy", "AEVF report" etc. for framework concepts. v0.3 makes vstack ship the full v*
    playbook suite, which Vocs Code then adopts.
@@ -274,7 +274,7 @@ spec says the later slice provides the behaviour.
 
 | id | slice | depends on | owns | acceptance | layers |
 | --- | --- | --- | --- | --- | --- |
-| S1 | Foundation: module split, policy/task v2 + schemas, globs, both policy sources, planner with proposals, all-reasons validation, exit table, catalogue, `vstack plan`, verify pipeline with v0.1-equivalent stubs | — | `src/{verify,plan,policy,task,glob,git,exit,catalog}.mjs`, initial versions of every module in the contract table, `bin/vstack.mjs` (replaces `bin/aevf.mjs`), `schemas/{policy,task}.schema.json`, `standards/controls.json`, `src/commands/{plan,verify}.mjs` plus stub `src/commands/{attest,gate,replay}.mjs`, `test/{plan,policy,glob,verify}.test.mjs`, `package.json`, `scripts/check-syntax.mjs`, minimal v2 updates to `examples/**` so the demo stays green (removes `src/core.mjs` and `test/core.test.mjs`) | AC-01–05; v0.1 behaviours still covered | L0 L1 L2 |
+| S1 | Foundation: module split, policy/task v2 + schemas, globs, both policy sources, planner with proposals, all-reasons validation, exit table, catalogue, `vstack plan`, verify pipeline with v0.1-equivalent stubs | — | `src/{verify,plan,policy,task,glob,git,exit,catalog}.mjs`, initial versions of every module in the contract table, `cli/vstack.mjs` (replaces `bin/aevf.mjs`), `schemas/{policy,task}.schema.json`, `standards/controls.json`, `src/commands/{plan,verify}.mjs` plus stub `src/commands/{attest,gate,replay}.mjs`, `test/{plan,policy,glob,verify}.test.mjs`, `package.json`, `scripts/check-syntax.mjs`, minimal v2 updates to `examples/**` so the demo stays green (removes `src/core.mjs` and `test/core.test.mjs`) | AC-01–05; v0.1 behaviours still covered | L0 L1 L2 |
 | S2 | Runner and report ingestion: multi-kind, `{report}`, TAP/JUnit/JSON, Windows argv, diagnostics/logs, fingerprints | S1 | `src/runner.mjs`, `src/reports/**`, `src/fingerprint.mjs`, `test/{runner,reports,fingerprint}.test.mjs`, `test/fixtures/reports/**` | AC-06–09 | L0 L1 L2 |
 | S3 | Attestations, waivers, agent review, signed reports, carry-forward, gate, `vstack attest`, `vstack gate` | S1 | `src/{attest,carry,gate}.mjs`, `src/commands/{attest,gate}.mjs`, `schemas/{attestation,report}.schema.json`, `test/{attest,carry,gate}.test.mjs` | AC-10–15 | L0 L1 L2 |
 | S4 | Red-green replay and baseline test inventory, `vstack replay` | S2 | `src/{replay,inventory}.mjs`, `src/commands/replay.mjs`, `test/{replay,inventory}.test.mjs` | AC-16–17 | L0 L1 L2 |
