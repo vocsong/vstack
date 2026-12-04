@@ -25,8 +25,11 @@ function anchors(markdown) {
   return result;
 }
 
-test('README and top-level docs point to existing local targets', () => {
-  for (const page of pages) {
+test('README, top-level docs and skill Markdown point to existing local targets', () => {
+  const skillPages = readdirSync(join(root, 'skills'), { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name.endsWith('.md'))
+    .map(entry => relative(root, join(entry.parentPath, entry.name)));
+  for (const page of [...pages, ...skillPages]) {
     const text = withoutCode(read(page));
     // Inline destinations and reference definitions; external URLs are intentionally not fetched.
     const targets = text.matchAll(/\]\(\s*(?:<([^>\n]+)>|((?:[^\s()]|\([^()]*\))+))|^ {0,3}\[[^\]\n]+\]:\s*(?:<([^>\n]+)>|(\S+))/gm);
