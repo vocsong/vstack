@@ -125,9 +125,26 @@ Feed one envelope or an array per `--attestations` file; the flag can repeat. `v
 
 ## Signed reports, carry-forward and gate
 
-`verify` and `gate` can sign the v2 [report](../schemas/report.schema.json) using `--runner-key` and `--runner-key-id`. The PEM must match a policy key with the `runner` role. Checks run arbitrary code as the same OS user by default and inherit `HOME` / `USERPROFILE`: they can read any PEM that user can read and forge reports. Moving the PEM outside the workspace is not isolation. Only sign with `verify` if a separate OS user, container or disposable runner isolates the checks from the key and gives them no other secrets. See the [threat model](threat-model.md).
+`verify` and `gate` can sign the v2 [report](../schemas/report.schema.json) using `--runner-key` and `--runner-key-id`. The PEM must match a policy key with the `runner` role. The private key must be unreadable from every environment where any check runs. Checks run arbitrary code as the same OS user by default and inherit `HOME` / `USERPROFILE`; omitting `--runner-key` or moving the PEM outside the workspace is not isolation. Only sign with `verify` when a separate OS user, container or disposable runner actually isolates all checks from the key and other secrets. See the [threat model](threat-model.md).
 
-Otherwise run `verify` without the key to collect unsigned, advisory evidence. Sign a fresh decision with `gate --runner-key … --runner-key-id …` in the trusted environment; `gate` runs no checks. It does not sign or promote the unsigned report: `--carry` accepts only eligible signed execution results. To satisfy checks without them, obtain candidate-bound signed `evidence` attestations from an authorized signer for checks that accept them. With insufficient eligible evidence, `gate` signs a non-passing decision.
+If signing and check execution cannot safely share an environment, collect unsigned evidence in a key-free check environment and sign a fresh decision with `gate --runner-key … --runner-key-id …` in the trusted signing environment; `gate` runs no checks. It does not sign or promote the unsigned report. To satisfy a check through this route without carry, supply a candidate-bound, signed `evidence` attestation: the evidence signer must have an allowlisted role listed in that check's `attestedBy`. A `run` check without `attestedBy` can only get PASS through gate via an eligible signed carried report. A waiver is an exception, not a check pass.
+
+For example, this policy `checks` entry accepts evidence from an allowlisted `runner`:
+
+```json
+{
+  "id": "syntax",
+  "kinds": ["lint"],
+  "level": "V0",
+  "source": "run",
+  "argv": ["node", "--check", "src/plan.mjs"],
+  "timeoutMs": 10000,
+  "report": "exit",
+  "attestedBy": ["runner"]
+}
+```
+
+After independently validating the observed result and its candidate binding and fingerprints, the authorized runner signs an `evidence` attestation for `syntax` with `vstack attest`. Pass that envelope to `gate` with `--attestations`. Signing the gate decision alone does not supply check evidence.
 
 Pass prior reports with repeatable `--carry`. A reusable check must still be a runnable `run` check, have matching definition and input hashes, and have a unique `source: "run"`, `status: "PASS"` result in a report signed by a currently allowlisted runner. A **non-advisory** reason naming the check disqualifies it. For example, if carry was stale and a fresh run passed, the advisory `CARRY_STALE` reason does not stop that newly executed and signed result from being carried on the next hop. A `source: "carried"` result cannot itself be carried again: retain the original signed execution report. Attested checks need fresh, candidate-bound evidence, not carried results.
 
