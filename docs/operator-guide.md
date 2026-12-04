@@ -99,14 +99,17 @@ Feed one envelope or an array per `--attestations` file; the flag can repeat. `v
 
 ## Signed reports, carry-forward and gate
 
-`verify` and `gate` can sign the v2 [report](../schemas/report.schema.json) using `--runner-key` and `--runner-key-id`. The PEM must match a policy key with the `runner` role. Only sign in a trusted environment; putting the PEM outside the workspace is not isolation. Unsigned reports are advisory and never satisfy checks.
+`verify` and `gate` can sign the v2 [report](../schemas/report.schema.json) using `--runner-key` and `--runner-key-id`. The PEM must match a policy key with the `runner` role. Checks run arbitrary code as the same OS user by default and inherit `HOME` / `USERPROFILE`: they can read any PEM that user can read and forge reports. Moving the PEM outside the workspace is not isolation. Only sign with `verify` if a separate OS user, container or disposable runner isolates the checks from the key and gives them no other secrets. See the [threat model](threat-model.md).
+
+Otherwise run `verify` without the key to collect unsigned, advisory evidence. Sign a fresh decision with `gate --runner-key … --runner-key-id …` in the trusted environment; `gate` runs no checks. It does not sign or promote the unsigned report: `--carry` accepts only eligible signed execution results. To satisfy checks without them, obtain candidate-bound signed `evidence` attestations from an authorized signer for checks that accept them. With insufficient eligible evidence, `gate` signs a non-passing decision.
 
 Pass prior reports with repeatable `--carry`. A reusable check must still be a runnable `run` check, have matching definition and input hashes, and have a unique `source: "run"`, `status: "PASS"` result in a report signed by a currently allowlisted runner. A **non-advisory** reason naming the check disqualifies it. For example, if carry was stale and a fresh run passed, the advisory `CARRY_STALE` reason does not stop that newly executed and signed result from being carried on the next hop. A `source: "carried"` result cannot itself be carried again: retain the original signed execution report. Attested checks need fresh, candidate-bound evidence, not carried results.
 
 ```sh
 vstack gate --workspace "$WORKSPACE" --base "$BASE" --candidate "$HEAD_SHA" \
   --policy "$POLICY" --policy-sha256 "$POLICY_SHA" --task "$TASK" --task-sha256 "$TASK_SHA" \
-  --carry "$SIGNED_REPORT" --attestations "$ENVELOPES" > gate.json
+  --carry "$SIGNED_REPORT" --attestations "$ENVELOPES" \
+  --runner-key "$RUNNER_KEY" --runner-key-id "$RUNNER_KEY_ID" > gate.json
 ```
 
 `gate` replans and checks current evidence without executing checks. Without eligible evidence it reports missing or stale checks; it does not accept `--logs`. `verify` can rerun eligible checks when carry is rejected. Inspect all reasons and distinguish a passing gate from authorization to merge.

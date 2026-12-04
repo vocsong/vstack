@@ -14,6 +14,8 @@ Part IX of the [AEVF specification](AEVF_v1.0_Agentic_Engineering_Verification_F
 
 In base mode the controller chooses the applied policy by choosing the base. The controller computes the base from a protected branch or merge target the implementer cannot write to (for example, `git merge-base origin/main <candidate>` against a trusted ref), never from an agent-supplied base. Only `base..candidate` edits are proposals. If no such source exists, use an owner-pinned external policy.
 
+Only sign with `vstack verify --runner-key` when checks are isolated from the key (for example, in a separate OS user, container or disposable runner with no other secrets). By default checks run arbitrary code as the same user and inherit `HOME` / `USERPROFILE`, so even a PEM outside the checkout can be read and used to forge reports. See the [threat model](threat-model.md). Otherwise collect unsigned evidence with `verify`, then sign the trusted controller's decision with `vstack gate --runner-key … --runner-key-id …`, which runs no checks. It does not sign the unsigned execution report or accept it as carry; use eligible signed carry or authorized, candidate-bound evidence attestations where the policy permits. See [signed reports and gate](operator-guide.md#signed-reports-carry-forward-and-gate).
+
 ## Worked port: AC-18 on Windows
 
 The [policy](../examples/vocs-code/policy.json) and [task](../examples/vocs-code/task.json) are a **focused integration fixture**, not a replacement for Vocs Code's full policy. The original rules have no AEVF levels; the port makes that decision explicit:
