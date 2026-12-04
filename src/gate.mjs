@@ -36,8 +36,11 @@ export function decide({ plan, results, attestations, reasons }) {
     if (result?.log?.error) {
       all.push({ code: 'LOG_WRITE_ERROR', check: check.id, detail: `${check.id}: could not write check log` });
     }
-    if (status === 'PASS' || (Object.hasOwn(reasonOutcomes, result?.reason) && reasonOutcomes[result.reason] === status &&
-        reasons.some(reason => reason.check === check.id && reason.code === result.reason))) continue;
+    if (status === 'PASS') continue;
+    // A matching reason can replace CHECK_* only if it carries the same outcome class.
+    const reasonCode = result?.reason;
+    if (Object.hasOwn(reasonOutcomes, reasonCode) && reasonOutcomes[reasonCode] === status &&
+        reasons.some(reason => reason.check === check.id && reason.code === reasonCode)) continue;
     const code = status === 'BLOCKED' && result?.reason === 'NOT_IMPLEMENTED' ? 'NOT_IMPLEMENTED' : statusCodes.get(status);
     const detail = `${check.id}: ${status}${result?.reason ? ` (${result.reason})` : ''}`;
     all.push({ code, check: check.id, detail: result?.detail ? `${detail}: ${result.detail}` : detail });
