@@ -25,9 +25,9 @@ export function parseOptions(raw, verification = false) {
     attestations: v.attestations, carry: v.carry, logsDir: v.logs, runnerKey: v['runner-key'], runnerKeyId: v['runner-key-id'] };
 }
 
-export default async function run(raw) {
+export default async function run(raw, { signal } = {}) {
   let report;
-  try { report = await verifyCandidate(parseOptions(raw, true)); }
+  try { report = await verifyCandidate({ ...parseOptions(raw, true), signal }); }
   catch (error) {
     report = blankReport();
     report.reasons.push({ code: 'INVALID_INPUT', detail: error.message });

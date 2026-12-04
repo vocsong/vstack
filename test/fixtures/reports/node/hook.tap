@@ -1,0 +1,26 @@
+TAP version 13
+# Subtest: group
+    # Subtest: works
+    ok 1 - works
+      ---
+      duration_ms: 0.3483
+      type: 'test'
+      ...
+    1..1
+not ok 1 - group
+  ---
+  duration_ms: 1.0223
+  type: 'suite'
+  failureType: 'hookFailed'
+  error: 'hook'
+  code: 'ERR_TEST_FAILURE'
+  ...
+1..1
+# tests 1
+# suites 1
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 53.2944

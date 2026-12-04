@@ -447,12 +447,12 @@ test('candidate guard classifies pre-existing hidden index entries as invalid', 
   assert.deepEqual(stateReasons.map(reason => reason.code), ['INVALID_CANDIDATE']);
 });
 
-test('baseline inventory is BLOCKED until implemented', async ctx => {
+test('baseline inventory is BLOCKED for a check without a test report', async ctx => {
   const r = repo(ctx), p = policy();
   p.checks[0].inventory = 'baseline';
   const report = await run(r, p);
   assert.equal(report.outcome, 'BLOCKED');
-  assert.ok(report.reasons.some(reason => reason.code === 'NOT_IMPLEMENTED' && reason.check === 'lint'));
+  assert.ok(report.reasons.some(reason => reason.code === 'INVENTORY_BASELINE_UNAVAILABLE' && reason.check === 'lint'));
 });
 
 test('nonzero is FAIL, spawn failure and timeout are ERROR', async ctx => {
@@ -554,14 +554,14 @@ test('verify forwards optional files and runner key, and refuses workspace log p
   assert.equal(existsSync(workspaceLogs), false, 'refuse before creating logs');
 });
 
-test('stub commands, version and help use the vstack surface', () => {
+test('command validation, version and help use the vstack surface', () => {
   const invoke = (...args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
   assert.equal(invoke('--version').stdout.trim(), '0.2.0');
   assert.match(invoke('--help').stdout, /vstack/);
   for (const name of ['attest', 'gate', 'replay']) {
     const proc = invoke(name);
     assert.equal(proc.status, 2);
-    assert.equal(JSON.parse(proc.stdout).reasons[0].code, name === 'replay' ? 'NOT_IMPLEMENTED' : 'INVALID_INPUT');
+    assert.equal(JSON.parse(proc.stdout).reasons[0].code, 'INVALID_INPUT');
   }
   assert.equal(invoke('sign-review').status, 2);
 });

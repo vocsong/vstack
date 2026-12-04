@@ -5,6 +5,7 @@ const reasonOutcomes = {
   CHECK_FAILED: 'FAIL', CHECK_ERROR: 'ERROR', INTERNAL_ERROR: 'ERROR',
   CHECK_STALE: 'STALE', INVALID_EVIDENCE: 'STALE',
   CHECK_WAIVED: 'PASS_WITH_EXCEPTIONS',
+  TEST_REMOVED: 'FAIL', TEST_SUPPRESSED: 'FAIL', INVENTORY_BASELINE_UNAVAILABLE: 'BLOCKED',
 };
 
 // Rejected inputs cannot satisfy a requirement. They don't defeat other current,
@@ -35,7 +36,8 @@ export function decide({ plan, results, attestations, reasons }) {
     if (result?.log?.error) {
       all.push({ code: 'LOG_WRITE_ERROR', check: check.id, detail: `${check.id}: could not write check log` });
     }
-    if (status === 'PASS') continue;
+    if (status === 'PASS' || (Object.hasOwn(reasonOutcomes, result?.reason) && reasonOutcomes[result.reason] === status &&
+        reasons.some(reason => reason.check === check.id && reason.code === result.reason))) continue;
     const code = status === 'BLOCKED' && result?.reason === 'NOT_IMPLEMENTED' ? 'NOT_IMPLEMENTED' : statusCodes.get(status);
     const detail = `${check.id}: ${status}${result?.reason ? ` (${result.reason})` : ''}`;
     all.push({ code, check: check.id, detail: result?.detail ? `${detail}: ${result.detail}` : detail });

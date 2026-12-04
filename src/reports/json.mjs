@@ -43,7 +43,8 @@ export function parse(text, { cwd = process.cwd() } = {}) {
         inventory.push(item);
       }
       if (suite.status === 'failed' && !failedAssertion) {
-        inventory.push({ name: `${suitePath(suite.name, cwd)} > [suite failure]`, status: 'fail' });
+        inventory.push(Object.defineProperty({ name: `${suitePath(suite.name, cwd)} > [suite failure]`, status: 'fail' },
+          'collection', { value: true }));
       }
     }
     const listed = countInventory(assertions);

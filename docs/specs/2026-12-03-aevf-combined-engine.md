@@ -95,7 +95,7 @@ Policy v2 (`schemas/policy.schema.json`):
     "report": "junit", "minTests": 1,
     "inputs": ["src/**", "test/**", "package-lock.json"],
     "needs": ["windows"], "attestedBy": ["runner"], "procedure": "docs/formal/x.md",
-    "waivable": false, "inventory": "off"
+    "waivable": false, "inventory": "off", "links": ["node_modules"]
   }],
   "keys": [{ "id": "ci-win", "roles": ["runner"], "publicKey": "-----BEGIN PUBLIC KEY-----..." }],
   "independence": { "agentReviewMaxLevel": "V3" }
@@ -143,15 +143,25 @@ report without `signature`.
 CheckResult: `{id, kinds, source: "run"|"attested"|"carried", status, reason?, detail?, exitCode?,
 signal?, durationMs?, counts? {tests, pass, fail, skipped, todo, cancelled}, inventorySha256?,
 executable? {argv0, resolved}, definitionSha256, inputsSha256, stdoutSha256?, reportSha256?,
-diagnostics? {tail}, log? {path, sha256}, carriedFrom?}`. `detail` is a human-readable
+diagnostics? {tail}, log? {path, sha256} | {error}, carriedFrom?}`. `log.error`
+(`LOG_WRITE_ERROR`) means the requested log couldn't be written; the check keeps its own status
+(a would-be PASS becomes ERROR) and the gate adds an advisory reason. `detail` is a human-readable
 explanation of `reason` (e.g. the shim path for `SHELL_SHIM_UNSUPPORTED`) and the gate copies it
 into the run's reasons. `carriedFrom` is the candidate of the signed report a carried result came
 from. `diagnostics.tail` is at most 4 KiB of combined stdout/stderr; full output goes to
 `--logs DIR` (outside the workspace) when given.
 
 Carry-forward only ever carries a result that AEVF **ran** (`source: "run"`) for a `run` check that
-does not require an attestation, from a signed report in which no reason names that check. Checks
-satisfied by attestations need a fresh attestation bound to the current candidate.
+does not require an attestation, from a signed report in which no **non-advisory** reason names that
+check (advisory codes, e.g. `CARRY_STALE` recorded before a successful re-run, don't block a chained
+carry). A check with `inventory: "baseline"` is carried only from a report whose `binding.base` equals
+the current base. Checks satisfied by attestations need a fresh attestation bound to the current
+candidate. Every rejected carry file leaves a reason (`carryReasons`, below).
+
+`links` (optional, ≤ 20 repo-relative directories, e.g. `node_modules`) are linked into any detached
+base worktree vstack creates (replay, baseline inventory) so dependencies resolve; links are removed
+before the worktree. Baseline inventory reasons: `TEST_REMOVED`, `TEST_SUPPRESSED` → FAIL unless the
+task's `testChanges` lists the test; `INVENTORY_BASELINE_UNAVAILABLE` → BLOCKED.
 
 ## Module contracts (S1 creates all files; later slices replace bodies, not signatures)
 
@@ -193,7 +203,8 @@ verifyAttestations(envelopes /* parsed JSON array */, { policy, task, binding, p
 signReport(report, { key /* private */, keyId }) → report & { signature: { keyId, value } }   // signs "vstack-report-v2\n" + canonicalJSON(report without signature)
 verifyReport(report, { policy }) → { ok: boolean, keyId?, reasons: Reason[] }
 // carry.mjs — reports = parsed --carry files
-carryForward(reports, check, fp /* {definitionSha256, inputsSha256} */, { policy }) → CheckResult /* source "carried" */ | null
+carryForward(reports, check, fp /* {definitionSha256, inputsSha256} */, { policy }) → (CheckResult & { carryReasons? }) | { carryReasons } | null
+// a usable result has source "carried"; a rejected one keeps the check's source with status NOT_RUN/STALE; verify pushes carryReasons into the run's reasons and strips the field
 // plan.mjs
 plan({ policy, task, paths, available, candidatePolicy /* object|null */ }) → { level, checks, rules, approvals, reviews, criteria: [{ id, checks }], proposals, violations: Reason[], errors: Reason[] }
 // gate.mjs — attestations = verifyAttestations(...).accepted; criterion statuses come from plan.criteria
@@ -271,9 +282,9 @@ spec says the later slice provides the behaviour.
 
 Ready first: S1. Then in parallel: S2, S3. Then S4 (after S2). Last: S5.
 
-- [x] S1 Foundation (vocsong/vstack PR 1)
-- [ ] S2 Runner and report ingestion
-- [ ] S3 Attestations and gate
+- [x] S1 Foundation (vocsong/vstack PR 1; hardening S1b in PR 2)
+- [x] S2 Runner and report ingestion (vocsong/vstack PR 4)
+- [x] S3 Attestations and gate (vocsong/vstack PR 3)
 - [ ] S4 Replay and inventory
 - [ ] S5 Docs, preset and integrated acceptance
 

@@ -9,6 +9,8 @@ import { maxReportBytes, parse as parseJunit } from './reports/junit.mjs';
 import { parse as parseJson } from './reports/json.mjs';
 
 const parsers = new Map([['tap', parseTap], ['junit', parseJunit], ['json', parseJson]]);
+export const resultDetails = Symbol.for('vstack.resultDetails');
+
 const outputLimit = 2 * 1024 * 1024;
 const tailLimit = 4096;
 const missing = 'MISSING_OR_INCOMPLETE_TEST_SUMMARY';
@@ -46,7 +48,7 @@ function readReport(path) {
 }
 
 /** Execute an argv check with no shell and capture both output streams in arrival order. */
-export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime }) {
+export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime, signal: interruption }) {
   const identity = { id: check.id, kinds: check.kinds, source: 'run' };
   return new Promise(resolve => {
     const started = Date.now();
@@ -55,6 +57,7 @@ export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime }) {
     let size = 0, problem, detail, settled, timer, killDeadline;
     let child, reportDir, reportPath, reportSha256, executable, isTestFile;
     try {
+      interruption?.throwIfAborted();
       let argv = check.argv;
       if (argv.some(arg => arg.includes('{report}'))) {
         reportDir = mkdtempSync(join(absolutePath(tmpDir), 'report-'));
@@ -93,6 +96,7 @@ export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime }) {
       if (settled) return;
       settled = true;
       clearTimeout(timer); clearTimeout(killDeadline);
+      interruption?.removeEventListener('abort', interrupt);
       if (reportDir) {
         // The enclosing verify invocation also removes its temporary directory.
         try { rmSync(reportDir, { recursive: true, force: true }); } catch { /* best effort */ }
@@ -113,11 +117,15 @@ export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime }) {
           }
         }
       }
-      resolve({ ...identity, status, ...(problem ? { reason: problem } : {}), ...(detail ? { detail } : {}),
+      const result = { ...identity, status, ...(problem ? { reason: problem } : {}), ...(detail ? { detail } : {}),
         exitCode, signal, durationMs: Date.now() - started, ...(executable ? { executable } : {}),
         stdoutSha256: stdoutHash.digest('hex'), ...(reportSha256 ? { reportSha256 } : {}),
-        ...(parsed ? { counts: parsed.counts, inventorySha256: sha256(canonicalJSON(parsed.inventory)) } : {}),
-        diagnostics: { tail: diagnosticTail(combined) }, ...(log ? { log } : {}) });
+        ...(parsed ? { counts: parsed.counts, inventorySha256: sha256(canonicalJSON(parsed.inventory
+          .map(({ name, status }) => ({ name, status })))) } : {}),
+        diagnostics: { tail: diagnosticTail(combined) }, ...(log ? { log } : {}) };
+      if (parsed) result[resultDetails] = { inventory: parsed.inventory,
+        collectionErrors: Boolean(parsed.collectionErrors || parsed.inventory.some(item => item.collection)) };
+      resolve(result);
     }
 
     function abort(reason) {
@@ -138,6 +146,8 @@ export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime }) {
       }
       if (size > outputLimit) abort('OUTPUT_LIMIT');
     }
+    function interrupt() { abort('SIGNAL'); }
+    interruption?.addEventListener('abort', interrupt, { once: true });
     timer = setTimeout(() => abort('TIMEOUT'), check.timeoutMs);
     child.stdout.on('data', bytes => capture(bytes, true));
     child.stderr.on('data', bytes => capture(bytes, false));
@@ -152,7 +162,7 @@ export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime }) {
         try { parsed = parse(new TextDecoder('utf-8', { fatal: true }).decode(report), { cwd, isTestFile }); }
         catch { /* Invalid or incomplete report. */ }
       }
-      if ((reportPath && !report?.length) || (code === 0 && parse &&
+      if (parsed?.collectionErrors || (reportPath && !report?.length) || (code === 0 && parse &&
           (!parsed || parsed.counts.tests < Math.max(1, check.minTests ?? 1) || parsed.counts.pass !== parsed.counts.tests))) {
         problem = missing;
       }

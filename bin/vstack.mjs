@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { constants } from 'node:os';
 import plan from '../src/commands/plan.mjs';
 import verify from '../src/commands/verify.mjs';
 import attest from '../src/commands/attest.mjs';
@@ -13,7 +14,10 @@ const usage = `vstack ${version} — AEVF verification engine
   verify also accepts [--logs DIR]; gate does not run checks.
   vstack attest --type TYPE --key FILE --key-id ID --base SHA --candidate SHA --patch-id ID
     --policy-sha256 HASH --task-sha256 HASH [type-specific flags; evidence accepts --counts JSON]
-  vstack replay (not implemented in S1)
+  vstack replay --workspace PATH --base SHA --candidate SHA --task FILE --task-sha256 HASH
+    [--policy-from-base PATH | --policy FILE --policy-sha256 HASH] [--available a,b]
+    --check ID --test PATH [--test PATH]... --name NAME [--link DIR]... [--logs DIR]
+    Replay exits 0 CONFIRMED, 1 INCONCLUSIVE, 2 invalid input.
 Policy defaults to .vstack/policy.json from the base commit. External inputs and logs must be outside the workspace.
 Exit codes: 0 PASS, 1 FAIL, 2 BLOCKED, 3 STALE, 4 POLICY_VIOLATION, 5 ERROR, 6 PASS_WITH_EXCEPTIONS.
 `;
@@ -23,8 +27,20 @@ if (op === '--version') console.log(version);
 else if (op === '--help' || op === '-h' || (commands.has(op) && raw.length === 1 && raw[0] === '--help')) process.stdout.write(usage);
 else {
   const run = commands.get(op);
-  const { value, exitCode } = run ? await run(raw) :
-    { value: { reasons: [{ code: 'INVALID_INPUT', detail: 'unknown command; run vstack --help' }] }, exitCode: 2 };
-  console.log(JSON.stringify(value, null, 2));
-  process.exitCode = exitCode;
+  const controller = new AbortController();
+  const signals = op === 'verify' || op === 'replay' ?
+    ['SIGINT', 'SIGTERM', 'SIGHUP', ...(process.platform === 'win32' ? ['SIGBREAK'] : [])] : [];
+  const interrupt = signal => controller.abort(signal);
+  for (const signal of signals) process.on(signal, interrupt);
+  try {
+    const { value, exitCode } = run ? await run(raw, { signal: controller.signal }) :
+      { value: { reasons: [{ code: 'INVALID_INPUT', detail: 'unknown command; run vstack --help' }] }, exitCode: 2 };
+    if (controller.signal.aborted) process.exitCode = 128 + constants.signals[controller.signal.reason];
+    else {
+      console.log(JSON.stringify(value, null, 2));
+      process.exitCode = exitCode;
+    }
+  } finally {
+    for (const signal of signals) process.removeListener(signal, interrupt);
+  }
 }

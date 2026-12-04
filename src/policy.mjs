@@ -7,6 +7,13 @@ import { workspacePath } from './workspace-path.mjs';
 
 const maxBytes = 256 * 1024;
 export const repoPolicyPath = '.vstack/policy.json';
+
+/** Literal POSIX paths that also have unambiguous Windows filesystem semantics. */
+export function validateLiteralPath(value) {
+  return typeof value === 'string' && value.length <= 1024 && !/[<>:"|*?{}]/u.test(value) && validateGlob(value) &&
+    value.split('/').every(part => !/[ .]$/.test(part) && !/^(?:\.git|git~1)$/i.test(part) &&
+      !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part));
+}
 export const sha256 = value => createHash('sha256').update(value).digest('hex');
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const location = (parent, field) => parent ? `${parent}.${field}` : field;
@@ -52,6 +59,7 @@ export function validateShape(value, root, name) {
       if (length < s.minLength || length > s.maxLength) problem('invalid string length');
       if (s.pattern && !new RegExp(s.pattern, 'u').test(v)) problem('invalid string');
       else if (s.format === 'aevf-glob' && !validateGlob(v)) problem('invalid policy glob');
+      else if (s.format === 'aevf-literal-path' && !validateLiteralPath(v)) problem('invalid literal repo-relative path');
       else if (s.format === 'ed25519-pem' && !edPublicKey(v)) problem('must be an Ed25519 public key');
     }
     if (typeof v === 'number' && (v < s.minimum || v > s.maximum)) problem('outside allowed range');

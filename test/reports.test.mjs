@@ -13,6 +13,7 @@ const expected = {
     'skipped.xml': [item('test > skipped', 'skipped')], 'skipped.tap': [item('skipped', 'skipped')],
     'zero.xml': [], 'zero.tap': [], 'empty-file.xml': [], 'empty-file.tap': [], 'empty-describe.xml': [],
     'fail.xml': [item('test > fails', 'fail')], 'fail.tap': [item('fails', 'fail')],
+    'hook.tap': [item('group > works')],
     'import.xml': [item('test > suite.test.cjs', 'fail')], 'import.tap': [item('suite.test.cjs', 'fail')],
     'nested.xml': [item('test > direct'), item('test > first'), item('test > second')],
     'nested-fail.xml': [item('test > direct'), item('test > first', 'fail'), item('test > second')],
@@ -50,10 +51,24 @@ for (const [tool, files] of Object.entries(expected)) {
       for (const { status } of inventory) counts[status]++;
       const parse = { xml, json, tap }[file.split('.').at(-1)];
       const options = file.startsWith('empty-file.') ? { isTestFile: name => name === 'suite.test.cjs' } : undefined;
-      assert.deepEqual(parse(readFileSync(new URL(`${tool}/${file}`, root), 'utf8'), options), { counts, inventory });
+      assert.deepEqual(parse(readFileSync(new URL(`${tool}/${file}`, root), 'utf8'), options), { counts, inventory,
+        ...(file === 'hook.tap' ? { collectionErrors: true } : {}) });
     });
   }
 }
+
+test('reporters mark collection failures but not failed assertions', () => {
+  for (const [parse, file, options] of [
+    [tap, 'node/import.tap', { isTestFile: name => name === 'suite.test.cjs' }],
+    [xml, 'node/import.xml', { isTestFile: name => name === 'suite.test.cjs' }],
+    [xml, 'pytest/import.xml'],
+    [json, 'vitest/import.json'],
+  ]) {
+    const load = path => parse(readFileSync(new URL(path, root), 'utf8'), options);
+    assert.equal(load(file).inventory[0].collection, true, file);
+    assert.equal(load(file.replace('import.', 'fail.')).inventory[0].collection, undefined, file);
+  }
+});
 
 test('Node JUnit rejects inconsistent or ambiguous summary counts', () => {
   const report = readFileSync(new URL('node/empty-describe.xml', root), 'utf8');
@@ -103,6 +118,9 @@ test('JUnit suite-level failures and error counters are not silently dropped or 
     </testsuite></testsuites>`);
   assert.equal(report.counts.fail, 4);
   assert.equal(report.inventory.length, 4);
+  const suiteFailures = report.inventory.filter(item => item.name.includes('[suite '));
+  assert.equal(suiteFailures.length, 3);
+  assert.ok(suiteFailures.every(item => item.collection));
 });
 
 test('JUnit rejects DTDs, invalid attributes, incomplete markup, inconsistent counts', () => {

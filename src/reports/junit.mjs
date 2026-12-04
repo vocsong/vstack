@@ -106,6 +106,9 @@ export function parse(text, { isTestFile } = {}) {
     if (entry.tag === 'testcase') {
       const status = entry.errors || entry.failures ? 'fail' : entry.skipped ? 'skipped' : 'pass';
       const result = { name: entry.name, status };
+      // Provenance is in-process only; keep the existing name/status inventory shape.
+      if (entry.collection || (status === 'fail' && entry.attrs.classname === 'test' &&
+          stack.length === 1 && isTestFile?.(entry.attrs.name))) Object.defineProperty(result, 'collection', { value: true });
       inventory.push(result);
       leaves.push({ result, classname: entry.attrs.classname, nodeStatus: entry.nodeStatus,
         bare: !entry.hasChildren, fileName: stack.length === 1 && parent.tag === 'testsuites' ? entry.attrs.name : undefined });
@@ -132,7 +135,7 @@ export function parse(text, { isTestFile } = {}) {
         throw new Error('Inconsistent suite counters');
       }
       const name = `${entry.attrs.name || entry.tag} > [suite error]`;
-      for (let n = 0; n < extra; n++) inventory.push({ name, status: 'fail' });
+      for (let n = 0; n < extra; n++) inventory.push(Object.defineProperty({ name, status: 'fail' }, 'collection', { value: true }));
       entry.synthetic += extra;
       entry.errors += extra;
       entry.nodeFailed ||= extra > 0;
@@ -206,6 +209,10 @@ export function parse(text, { isTestFile } = {}) {
           const key = name === 'error' ? 'errors' : 'failures';
           if (parent.tag === 'testcase') {
             parent[key] = 1;
+            parent.collection ||= attrs.type === 'hookFailed' || attrs.type === 'uncaughtException' ||
+              attrs.type === 'unhandledRejection' || name === 'error' ||
+              (isSuite(stack.at(-2)?.tag) && stack.at(-2).attrs.name === parent.attrs.name &&
+               parent.attrs.classname === parent.attrs.name);
             if (name === 'failure' && nodeCancellations.has(attrs.type)) parent.nodeStatus ??= 'cancelled';
           } else {
             parent[key]++;
@@ -213,7 +220,8 @@ export function parse(text, { isTestFile } = {}) {
             parent.synthetic++;
             parent.direct[key]++;
             parent.direct.synthetic++;
-            inventory.push({ name: `${parent.attrs.name || parent.tag} > [suite ${name}]`, status: 'fail' });
+            inventory.push(Object.defineProperty({ name: `${parent.attrs.name || parent.tag} > [suite ${name}]`,
+              status: 'fail' }, 'collection', { value: true }));
           }
         } else if (name === 'skipped' && parent.tag === 'testcase') {
           parent.skipped = 1;
