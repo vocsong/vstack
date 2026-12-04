@@ -17,18 +17,18 @@ All profiles report repo policy changes in `base..candidate` under `proposals` w
 
 ## Advisory starter profile
 
-When the base has no `.vstack/policy.json` and no policy source is explicitly requested, `plan`, `verify` and `gate` use the bundled [starter policy](../policies/starter.json). A candidate-only `.vstack/policy.json` is a proposal, not an applied policy. `replay` still needs a project policy and a task pin.
+When the base tree has no root entry named `.vstack` (case-insensitive) and no policy source is explicitly requested, `plan`, `verify` and `gate` use the bundled [starter policy](../policies/starter.json). A `.vstack` entry without a regular `.vstack/policy.json` is `INVALID_POLICY`, not a reason to fall back. Explicit policy sources never fall back. A candidate-only `.vstack/policy.json` is a proposal, not an applied policy. `replay` still needs a project policy and a task pin.
 
-The starter defaults to V0 with no protected paths, reviews or approvals. It discovers checks from regular files at the root of the committed candidate tree:
+The starter defaults to V0 with no protected paths, reviews or approvals. It combines checks discovered from regular root files in the committed base and candidate trees, and runs them on the candidate. Removing a script doesn't remove its check: npm still tries to run it and fails.
 
-| Candidate file | Checks |
+| Root file | Checks |
 | --- | --- |
 | `package.json` | npm scripts `lint`, `typecheck` (or `types`), `build` and `test` when present |
 | `pyproject.toml` or `pytest.ini` | `python -m pytest -q` (one check even when both files exist) |
 | `go.mod` | `go test ./...` |
 | `Cargo.toml` | `cargo test` |
 
-vstack launches npm's JS entry point from the Node installation directly through Node, without a shell shim. npm still runs the project's scripts with its normal script semantics. Tools and dependencies must already be available. Starter test checks use `report: "exit"` and the exit-only `build` kind: a zero exit does not certify how many tests ran or whether any were skipped. Use an isolated runner for untrusted code, including in the starter profile.
+vstack launches npm's JS entry point from the Node installation directly through Node, without a shell shim. npm still runs the project's scripts with its normal script semantics. Tools and dependencies must already be available. A missing npm JS entry gives the check `STARTER_TOOL_MISSING` (`ERROR`), not a test failure. Discovery reports non-regular markers (including symlinks) and malformed `package.json` manifests as `INVALID_STARTER_INPUT`. It skips discovery from the bad marker in that tree without blocking other checks; other marker files are checked for presence and type only, and their tools validate the contents. Starter test checks use `report: "exit"` and the exit-only `build` kind: a zero exit does not certify how many tests ran or whether any were skipped. Use an isolated runner for untrusted code, including in the starter profile.
 
 Only in this profile may you omit both task flags. vstack then creates a V0 task with `scope.include: ["**"]` and one criterion per discovered check. If you supply a task, both pin flags are required and the task's scope, level and criteria still apply.
 
@@ -37,7 +37,7 @@ vstack plan --workspace "$WORKSPACE" --base "$BASE" --candidate "$HEAD_SHA"
 vstack verify --workspace "$WORKSPACE" --base "$BASE" --candidate "$HEAD_SHA"
 ```
 
-Starter plans and reports carry `profile: "starter"`, `advisory: true`, `policySource.mode: "starter"` and a `PROJECT_NOT_ONBOARDED` reason pointing to `vstack onboard` (onboarding is a later slice). Project results carry `profile: "project"` and `advisory: false`. Check the advisory flag before relying on the result for enforcement: `verify` and `gate` still return the real outcome and exit code. With no discovered checks, the plan is empty and exit 2 reports `STARTER_NO_CHECKS` (`BLOCKED` for `verify` and `gate`). `gate` does not execute discovered checks.
+Starter plans and reports carry `profile: "starter"`, `advisory: true`, `policySource.mode: "starter"` and a `PROJECT_NOT_ONBOARDED` reason pointing to `vstack onboard` (onboarding is a later slice). Project results carry `profile: "project"` and `advisory: false`. Errors before the policy source is known (such as invalid CLI arguments or an unreadable default base tree) carry `profile: "unknown"` and `advisory: false`. Check the advisory flag before relying on the result for enforcement: `verify` and `gate` still return the real outcome and exit code. With no discovered checks, the plan is empty and exit 2 reports `STARTER_NO_CHECKS` (`BLOCKED` for `verify` and `gate`). `gate` does not execute discovered checks.
 
 ## Plan and configure checks
 

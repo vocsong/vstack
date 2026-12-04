@@ -18,8 +18,9 @@ const usage = `vstack ${version} — AEVF verification engine
     [--policy-from-base PATH | --policy FILE --policy-sha256 HASH] [--available a,b]
     --check ID --test PATH [--test PATH]... --name NAME [--link DIR]... [--logs DIR]
     Replay exits 0 CONFIRMED, 1 INCONCLUSIVE, 2 invalid input.
-Policy defaults to .vstack/policy.json from the base commit. If absent with no explicit policy source,
-plan, verify and gate use the advisory starter. The task pin is optional only in the advisory starter.
+Policy defaults to .vstack/policy.json from the base commit. With no explicit policy source,
+plan, verify and gate use the advisory starter only if the base tree has no root entry named .vstack (case-insensitive).
+The task pin is optional only in the advisory starter.
 Plans and reports include hostedCi advice; it does not affect exit codes.
 External inputs and logs must be outside the workspace.
 Exit codes: 0 PASS, 1 FAIL, 2 BLOCKED, 3 STALE, 4 POLICY_VIOLATION, 5 ERROR, 6 PASS_WITH_EXCEPTIONS.

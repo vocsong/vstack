@@ -135,6 +135,7 @@ test('fenced CLI examples only use flags accepted by their command and type', ()
 test('CLI help scopes optional task pins to the advisory starter', () => {
   const help = execFileSync(process.execPath, [join(root, 'cli/vstack.mjs'), '--help'], { encoding: 'utf8' });
   assert.match(help, /\[--task FILE --task-sha256 HASH\]/);
+  assert.match(help, /base tree has no root entry named \.vstack \(case-insensitive\)/);
   assert.match(help, /task pin is optional only in the advisory starter/i);
   assert.match(help, /vstack replay [^\n]+ --task FILE --task-sha256 HASH/);
 });
