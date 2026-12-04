@@ -139,6 +139,21 @@ test('real nested Node JUnit passes or fails based on its testcases', async t =>
   }
 });
 
+for (const [mode, pass, fail] of [['passing', 3, 0], ['child fails', 1, 2], ['parent fails', 2, 1]]) {
+  test(`real Node JUnit counts the test with subtests when ${mode}`, async t => {
+    const ctx = setup(t);
+    writeFileSync(join(ctx.cwd, 'suite.cjs'), `require('node:test')('parent', async t => {
+      await t.test('first', () => { ${mode === 'child fails' ? "throw Error('child failed');" : ''} });
+      await t.test('second', () => {});
+      ${mode === 'parent fails' ? "throw Error('parent failed');" : ''}
+    });`);
+    const result = await executeCheck(check('junit', ['node', '--test', '--test-reporter=junit', 'suite.cjs']), ctx);
+    assert.equal(result.exitCode, Number(fail > 0));
+    assert.equal(result.status, fail ? 'FAIL' : 'PASS');
+    assert.deepEqual(result.counts, { tests: 3, pass, fail, skipped: 0, todo: 0, cancelled: 0 });
+  });
+}
+
 test('AC-07: one passing execution covers the planned V2 test kinds', async t => {
   const ctx = setup(t);
   const kinds = ['unit', 'regression', 'integration', 'contract', 'negative'];

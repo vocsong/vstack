@@ -16,6 +16,10 @@ const expected = {
     'import.xml': [item('test > suite.test.cjs', 'fail')], 'import.tap': [item('suite.test.cjs', 'fail')],
     'nested.xml': [item('test > direct'), item('test > first'), item('test > second')],
     'nested-fail.xml': [item('test > direct'), item('test > first', 'fail'), item('test > second')],
+    'subtests.xml': [item('test > first'), item('test > second'), item('test > parent')],
+    'subtests-fail.xml': [item('test > first', 'fail'), item('test > second'), item('test > parent', 'fail')],
+    'subtests-mixed.xml': [item('test > ordinary'), item('test > first'), item('test > second'), item('[test with subtests]')],
+    'subtests-parent-fail.xml': [item('test > child'), item('test > parent', 'fail')],
     'nested.tap': [item('group > works'), item('group > later', 'todo'), item('parent > child'),
       item('parent'), item('parent fail > bad', 'fail'), item('parent fail', 'fail')],
   },
@@ -61,6 +65,17 @@ test('Node JUnit rejects inconsistent or ambiguous summary counts', () => {
     report.replace('<!-- tests 0 -->', '<testcase name="another" classname="test"/>\n\t<!-- tests 1 -->')
       .replace('<!-- pass 0 -->', '<!-- pass 1 -->')]) {
     assert.equal(xml(text), null);
+  }
+});
+
+test('Node JUnit rejects inconsistent subtest parent counts and statuses', () => {
+  const passing = readFileSync(new URL('node/subtests.xml', root), 'utf8');
+  const failing = readFileSync(new URL('node/subtests-fail.xml', root), 'utf8');
+  for (const report of [passing.replace('<!-- tests 3 -->', '<!-- tests 4 -->'),
+    passing.replace('<!-- pass 3 -->', '<!-- pass 2 -->'),
+    passing.replace('<!-- suites 0 -->', '<!-- suites 2 -->'),
+    failing.replace('<!-- fail 2 -->', '<!-- fail 1 -->').replace('<!-- pass 1 -->', '<!-- pass 2 -->')]) {
+    assert.equal(xml(report), null);
   }
 });
 

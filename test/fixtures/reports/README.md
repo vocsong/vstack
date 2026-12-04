@@ -69,6 +69,33 @@ is this directory; pass Windows-style absolute paths for both. Run each set of c
   });
   ```
 
+  For `subtests.xml` (exit 0), use the following `suite.test.cjs` and the JUnit command
+  above. For `subtests-fail.xml` (exit 1), add `throw Error('bad');` to `first`. For
+  `subtests-mixed.xml` (exit 0), also import `describe` from `node:test` and add
+  `describe('group', () => { test('ordinary', () => {}); });` before `parent` to the passing file.
+
+  ```js
+  const { test } = require('node:test');
+  test('parent', async t => {
+    await t.test('first', () => {});
+    await t.test('second', () => {});
+  });
+  ```
+
+  For `subtests-parent-fail.xml` (exit 1), use:
+
+  ```js
+  require('node:test')('parent', async t => {
+    await t.test('child', () => {});
+    throw Error('parent failed');
+  });
+  ```
+
+  Node writes `<testsuite>` for both a `describe` and a test with subtests. The latter counts as
+  a test in the summary, which is also where Node counts a parent's own failure even when the XML
+  shows only passing children. The parser uses `[test with subtests]` when the XML and summary
+  establish a parent's status but not which element it belongs to.
+
 - pytest: `test_suite.py` defines `test_works` (`assert True`), `test_skipped` (empty body with
   `@pytest.mark.skip(reason="fixture")`), or `test_fails` (`assert 1 == 2`). For `import` it contains
   only `import intentionally_missing_fixture_module`. There is no pytest `zero` fixture.
