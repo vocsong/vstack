@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "license": "MIT",
-  "files": ["bin", "src", "examples", "docs", "skills", "schemas", "standards", "scripts"],
+  "files": ["bin", "src", "examples", "docs", "skills", "schemas", "standards", "scripts", "policies"],
   "description": "Evidence gates for agentic engineering",
   "bin": {
     "vstack": "bin/vstack.mjs"
