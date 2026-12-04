@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testsuite name="parent" time="0.001109" disabled="0" errors="0" tests="2" failures="1" skipped="0" hostname="fixture-host">
+		<testcase name="first" time="0.000369" classname="test" failure="bad">
+			<failure type="testCodeFailure" message="bad">
+Error [ERR_TEST_FAILURE]: bad
+    at TestContext.&lt;anonymous> (scratch-path\suite.test.cjs:3:11)
+    at Test.runInAsyncScope (node:async_hooks:214:14) {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: Error: bad
+      at TestContext.&lt;anonymous> (scratch-path\suite.test.cjs:3:39)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1047:25)
+      at Test.start (node:internal/test_runner/test:944:17)
+      at TestContext.test (node:internal/test_runner/test:373:20)
+      at TestContext.&lt;anonymous> (scratch-path\suite.test.cjs:3:11)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1047:25)
+      at Test.start (node:internal/test_runner/test:944:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)
+}
+			</failure>
+		</testcase>
+		<testcase name="second" time="0.000080" classname="test"/>
+	</testsuite>
+	<!-- tests 3 -->
+	<!-- suites 0 -->
+	<!-- pass 1 -->
+	<!-- fail 2 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 0 -->
+	<!-- todo 0 -->
+	<!-- duration_ms 70.5053 -->
+</testsuites>
