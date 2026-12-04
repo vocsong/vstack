@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
@@ -131,9 +132,16 @@ test('fenced CLI examples only use flags accepted by their command and type', ()
   assert.ok(seen.has('replay'), 'No replay example exercised CLI flag validation');
 });
 
-test('the baseline and every example policy and task validate', () => {
+test('CLI help scopes optional task pins to the advisory starter', () => {
+  const help = execFileSync(process.execPath, [join(root, 'cli/vstack.mjs'), '--help'], { encoding: 'utf8' });
+  assert.match(help, /\[--task FILE --task-sha256 HASH\]/);
+  assert.match(help, /task pin is optional only in the advisory starter/i);
+  assert.match(help, /vstack replay [^\n]+ --task FILE --task-sha256 HASH/);
+});
+
+test('the presets and every example policy and task validate', () => {
   const examples = readdirSync(join(root, 'examples'), { recursive: true });
-  for (const path of ['policies/baseline.json', ...examples.filter(file => basename(file) === 'policy.json').map(file => join('examples', file))]) {
+  for (const path of ['policies/baseline.json', 'policies/starter.json', ...examples.filter(file => basename(file) === 'policy.json').map(file => join('examples', file))]) {
     assert.deepEqual(validatePolicy(json(path)), [], path);
   }
   for (const file of examples.filter(file => basename(file) === 'task.json')) {

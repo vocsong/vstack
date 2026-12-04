@@ -6,18 +6,48 @@ Start with the [threat model](threat-model.md). A check runs project code as the
 
 Use Node 22+ and Git 2.31+. Check out the candidate at the workspace root, with no staged, unstaged or unignored untracked changes. Use full lowercase commit IDs; the base must be an ancestor and the diff must be nonempty. Both endpoints of a rename count as changed paths.
 
-The owner supplies a v2 [task](../schemas/task.schema.json) as UTF-8 JSON outside the workspace and records its SHA-256 over the exact bytes at approval time. Use `--task` and `--task-sha256`. The task sets the minimum `level`, names the `implementer` (`id` and model `family`), scopes paths with `scope.include` and optional `scope.exclude`, and maps each criterion to one or more check IDs. The engine rejects changes outside the scope or under the applied policy's `protected` globs.
+For project verification, the owner supplies a v2 [task](../schemas/task.schema.json) as UTF-8 JSON outside the workspace and records its SHA-256 over the exact bytes at approval time. Use `--task` and `--task-sha256`. The task sets the minimum `level`, names the `implementer` (`id` and model `family`), scopes paths with `scope.include` and optional `scope.exclude`, and maps each criterion to one or more check IDs. The engine rejects changes outside the scope or under the applied policy's `protected` globs.
 
 Choose one source for the v2 [policy](../schemas/policy.schema.json):
 
-- **Base (default):** read the regular Git blob at `.vstack/policy.json` from the base commit. Whoever chooses the base chooses the applied policy. The controller must select the base from a protected branch or merge target the implementer cannot write to, never accept a base from the agent. For example, the controller computes `git merge-base origin/main <candidate>` using a trusted, up-to-date `origin/main`. Use `--policy-from-base` only to select another literal repo-relative path. The base must already contain a valid policy; bootstrap it through a separate owner-controlled process.
+- **Base (default):** read the regular Git blob at `.vstack/policy.json` from the base commit. Whoever chooses the base chooses the applied policy. The controller must select the base from a protected branch or merge target the implementer cannot write to, never accept a base from the agent. For example, the controller computes `git merge-base origin/main <candidate>` using a trusted, up-to-date `origin/main`. Use `--policy-from-base` only to select another literal repo-relative path. An existing base policy must be valid; an invalid policy is an error, not a request to use the starter.
 - **Pinned:** if no such protected source exists, use `--policy` and `--policy-sha256` with a trusted external JSON file and a previously approved digest. Do not compute trust pins from candidate-supplied files during a gate run.
 
-Both modes report repo policy changes in `base..candidate` under `proposals` without applying them, including when pinned policy comes from a different file. Changes already in the base are not proposals. A malformed proposal may be reported as unavailable. Review proposals separately.
+All profiles report repo policy changes in `base..candidate` under `proposals` without applying them, including when pinned policy comes from a different file. Changes already in the base are not proposals. A malformed proposal may be reported as unavailable. Review proposals separately.
+
+## Advisory starter profile
+
+When the base has no `.vstack/policy.json` and no policy source is explicitly requested, `plan`, `verify` and `gate` use the bundled [starter policy](../policies/starter.json). A candidate-only `.vstack/policy.json` is a proposal, not an applied policy. `replay` still needs a project policy and a task pin.
+
+The starter defaults to V0 with no protected paths, reviews or approvals. It discovers checks from regular files at the root of the committed candidate tree:
+
+| Candidate file | Checks |
+| --- | --- |
+| `package.json` | npm scripts `lint`, `typecheck` (or `types`), `build` and `test` when present |
+| `pyproject.toml` or `pytest.ini` | `python -m pytest -q` (one check even when both files exist) |
+| `go.mod` | `go test ./...` |
+| `Cargo.toml` | `cargo test` |
+
+vstack launches npm's JS entry point from the Node installation directly through Node, without a shell shim. npm still runs the project's scripts with its normal script semantics. Tools and dependencies must already be available. Starter test checks use `report: "exit"` and the exit-only `build` kind: a zero exit does not certify how many tests ran or whether any were skipped. Use an isolated runner for untrusted code, including in the starter profile.
+
+Only in this profile may you omit both task flags. vstack then creates a V0 task with `scope.include: ["**"]` and one criterion per discovered check. If you supply a task, both pin flags are required and the task's scope, level and criteria still apply.
+
+```sh
+vstack plan --workspace "$WORKSPACE" --base "$BASE" --candidate "$HEAD_SHA"
+vstack verify --workspace "$WORKSPACE" --base "$BASE" --candidate "$HEAD_SHA"
+```
+
+Starter plans and reports carry `profile: "starter"`, `advisory: true`, `policySource.mode: "starter"` and a `PROJECT_NOT_ONBOARDED` reason pointing to `vstack onboard` (onboarding is a later slice). Project results carry `profile: "project"` and `advisory: false`. Check the advisory flag before relying on the result for enforcement: `verify` and `gate` still return the real outcome and exit code. With no discovered checks, the plan is empty and exit 2 reports `STARTER_NO_CHECKS` (`BLOCKED` for `verify` and `gate`). `gate` does not execute discovered checks.
 
 ## Plan and configure checks
 
 Path globs are repo-relative, use `/` on all platforms, match dotfiles and support `**`, `*`, `?` and `{a,b}`. Every matching rule contributes, and the fallback applies if any changed path has no match. The effective level is the highest of those rules and the task. Checks at or below that level are selected, plus any required by a matched rule or criterion. Rule and check `description` and `rationale` travel with the plan. Use the [baseline preset](../policies/baseline.json) as a starting point, not a ready-made production gate.
+
+### Hosted CI advice
+
+Each rule and the fallback can set `ci` to `"none"` (default), `"suggested"` or `"required"`. The plan and report expose `hostedCi: { level, rules }`: `level` is the strongest value across rules matched by changed paths, including the fallback when it applies. `rules` names just the rules at that level, in policy order with the fallback last. With no matched rules, the advice is `none` with an empty list.
+
+This field is advice to workflow callers. The engine neither starts nor waits for hosted CI, and even `required` does not change the engine's outcome or exit code.
 
 | Level | Add these kinds cumulatively | Independent review |
 | --- | --- | --- |
@@ -121,7 +151,7 @@ Feed one envelope or an array per `--attestations` file; the flag can repeat. `v
 
 **CI and local:** the controller computes `--base` from a protected branch or merge target the implementer cannot write to (for example, `git merge-base origin/main "$HEAD_SHA"`); never use a base supplied by the agent. Use pinned policy if no such source exists. Pin the verifier outside the checkout, supply inputs and artifact paths from trusted configuration, and use a disposable, isolated runner without candidate-accessible secrets. Keep the gate's result channel under the trusted supervisor's control, and bind the forge job status to the exact candidate. Rerun after changes. The forge and the owner decide whether to merge or release. These rules also apply to local runs; don't run untrusted commits directly on your workstation.
 
-**v0.3 direction (not a change to v0.2 gates):** verification runs independently of CI by default, with no local keys. Unsigned local records remain advisory; projects can opt into signing keys and extra CI gates. Release is the default CI gate in the onboarding design.
+Verification runs independently of hosted CI. Unsigned local records cannot satisfy gate evidence requirements; projects can opt into signing keys. Release is the default CI gate in the onboarding design.
 
 ## Signed reports, carry-forward and gate
 
