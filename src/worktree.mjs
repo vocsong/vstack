@@ -1,5 +1,4 @@
-import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmdirSync, symlinkSync, unlinkSync } from 'node:fs';
-import { constants } from 'node:os';
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmdirSync, symlinkSync, unlinkSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { assertCommit, git } from './git.mjs';
 import { requireOutside, validateLiteralPath } from './policy.mjs';
@@ -31,6 +30,12 @@ export function linkTargets(cwd, links) {
   if (!Array.isArray(links) || links.length > 20 || !links.every(validateLiteralPath) || new Set(links).size !== links.length) {
     throw new Error('Supply at most 20 distinct literal repo-relative link directories');
   }
+  const keys = process.platform === 'win32' ? links.map(path => path.toLowerCase()) : links;
+  for (const [i, path] of keys.entries()) {
+    if (keys.some((other, j) => i !== j && (path === other || path.startsWith(`${other}/`)))) {
+      throw new Error(`${links[i]}: duplicate or nested link directory`);
+    }
+  }
   return links.map(path => {
     const target = realpathSync.native(join(cwd, path));
     if (!inside(cwd, target) || relative(cwd, target) === '' || !lstatSync(target).isDirectory()) {
@@ -40,6 +45,25 @@ export function linkTargets(cwd, links) {
   });
 }
 
+// Check the filesystem, not just the links we created: the check may have added
+// or moved links. Never call Git's recursive removal after an incomplete sweep.
+function unlinkTreeLinks(tree) {
+  const info = statIfPresent(tree);
+  if (!info) return;
+  if (info.isSymbolicLink()) { unlinkSync(tree); return; }
+  if (!info.isDirectory()) throw new Error('Cannot safely remove a replaced worktree root');
+  const dirs = [tree];
+  while (dirs.length) {
+    const dir = dirs.pop();
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      const entry = lstatSync(path);
+      if (entry.isSymbolicLink()) unlinkSync(path);
+      else if (entry.isDirectory() && !(dir === tree && name === '.git')) dirs.push(path);
+    }
+  }
+}
+
 /** Provision one detached worktree and remove its junctions before Git can traverse them. */
 export async function withWorktree({ cwd, commit, tmpDir, links = [] }, action) {
   assertCommit(commit);
@@ -47,16 +71,7 @@ export async function withWorktree({ cwd, commit, tmpDir, links = [] }, action) 
   const root = mkdtempSync(join(requireOutside(cwd, tmpDir), 'baseline-'));
   const tree = join(root, 'tree');
   const created = [];
-  let added = false, interrupted;
-  const controller = new AbortController();
-  const handlers = ['SIGINT', 'SIGTERM', ...(process.platform === 'win32' ? ['SIGBREAK'] : [])].map(signal => {
-    const stop = () => {
-      interrupted ??= signal;
-      controller.abort(new Error(`Interrupted by ${signal}`));
-    };
-    process.on(signal, stop);
-    return [signal, stop];
-  });
+  let added = false;
   try {
     git(cwd, '-c', 'core.hooksPath=' + join(root, 'no-hooks'), 'worktree', 'add', '--detach', tree, commit);
     added = true;
@@ -66,33 +81,20 @@ export async function withWorktree({ cwd, commit, tmpDir, links = [] }, action) 
       symlinkSync(target, location, process.platform === 'win32' ? 'junction' : 'dir');
       created.push(path);
     }
-    return await action(tree, controller.signal);
+    return await action(tree);
   } finally {
+    const missing = created.filter(path => {
+      try { return !statIfPresent(treePath(tree, path))?.isSymbolicLink(); }
+      catch { return true; } // A removed or replaced parent also invalidates the link.
+    });
+    unlinkTreeLinks(tree);
+    const registered = added || git(cwd, 'worktree', 'list', '--porcelain', '-z').toString().split('\0')
+      .some(line => line.startsWith('worktree ') && relative(tree, resolve(line.slice(9))) === '');
     try {
-      const errors = [];
-      for (const path of created.reverse()) {
-        try {
-          const location = treePath(tree, path);
-          if (statIfPresent(location)?.isSymbolicLink()) unlinkSync(location);
-        } catch (error) { errors.push(error); }
-      }
-      if (errors.length) throw new Error(`Cannot safely remove baseline links: ${errors.map(e => e.message).join('; ')}`);
-      const registered = added || git(cwd, 'worktree', 'list', '--porcelain', '-z').toString().split('\0')
-        .some(line => line.startsWith('worktree ') && relative(tree, resolve(line.slice(9))) === '');
-      try {
-        const info = statIfPresent(tree);
-        if (info && !info.isDirectory()) throw new Error('Cannot safely remove a replaced worktree root');
-        if (registered) git(cwd, 'worktree', 'remove', '--force', tree);
-        else if (info) rmdirSync(tree);
-      } finally { git(cwd, 'worktree', 'prune'); }
-      rmdirSync(root);
-    } catch (error) {
-      if (!interrupted) throw error;
-      process.stderr.write(`Baseline cleanup failed: ${error.message}\n`);
-    } finally {
-      for (const [signal, stop] of handlers) process.removeListener(signal, stop);
-      // A Windows console event is catchable, but re-sending it via process.kill is not.
-      if (interrupted) process.exit(128 + constants.signals[interrupted]);
-    }
+      if (registered) git(cwd, 'worktree', 'remove', '--force', tree);
+      else if (statIfPresent(tree)) rmdirSync(tree);
+    } finally { git(cwd, 'worktree', 'prune'); }
+    rmdirSync(root);
+    if (missing.length) throw new Error(`Configured baseline links missing or replaced: ${missing.join(', ')}`);
   }
 }

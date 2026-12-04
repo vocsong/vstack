@@ -5,7 +5,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { canonicalJSON } from '../src/attest.mjs';
+import { canonicalJSON, signAttestation } from '../src/attest.mjs';
 import { sha256, validatePolicy } from '../src/policy.mjs';
 import { resultDetails } from '../src/runner.mjs';
 import { verifyCandidate } from '../src/verify.mjs';
@@ -17,7 +17,7 @@ test('remove', () => {});
 test('suppress', () => {});
 `;
 
-function fixture(t, { before = baseSuite, after = baseSuite, key } = {}) {
+function fixture(t, { before = baseSuite, after = baseSuite, key, checkOptions = {}, extraChecks = [] } = {}) {
   const root = mkdtempSync(join(tmpdir(), 's4-inventory-')), cwd = join(root, 'repo');
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(cwd);
@@ -29,14 +29,14 @@ function fixture(t, { before = baseSuite, after = baseSuite, key } = {}) {
   const put = (path, text) => writeFileSync(join(cwd, path), text);
   const commit = msg => { git('add', '.'); git('commit', '-qm', msg); return git('rev-parse', 'HEAD'); };
   const policy = { version: 2, keys: key ? [{ id: 'runner', roles: ['runner'], publicKey: key.publicKey.export({ type: 'spki', format: 'pem' }) }] : [],
-    rules: [], protected: [], fallback: { id: 'fallback', level: 'V0', require: ['unit'] },
+    rules: [], protected: [], fallback: { id: 'fallback', level: 'V0', require: ['unit', ...extraChecks.map(check => check.id)] },
     checks: [{ id: 'unit', kinds: ['unit'], source: 'run', level: 'V0', inventory: 'baseline', links: ['deps'],
       inputs: ['suite.test.mjs'], report: 'junit', timeoutMs: 5000,
-      argv: ['node', '--test', '--test-reporter=junit', '--test-reporter-destination={report}', 'suite.test.mjs'] }] };
+      argv: ['node', '--test', '--test-reporter=junit', '--test-reporter-destination={report}', 'suite.test.mjs'], ...checkOptions }, ...extraChecks] };
   mkdirSync(join(cwd, '.vstack'));
   put('.vstack/policy.json', JSON.stringify(policy));
   put('.gitignore', '/deps/\n');
-  put('suite.test.mjs', before);
+  put('suite.test.mjs', typeof before === 'function' ? before(cwd) : before);
   const base = commit('base');
   put('guide.md', 'mid\n');
   const mid = commit('mid');
@@ -58,11 +58,57 @@ function fixture(t, { before = baseSuite, after = baseSuite, key } = {}) {
   return { root, mid, run, policy };
 }
 
+test('same-named JUnit tests in distinct describes are counted individually', async t => {
+  const header = "import { describe, test } from 'node:test';\n";
+  const group = (id, method = 'test') => `describe('${id}', () => ${method}('works', () => {}));\n`;
+  const before = header + group('a') + group('b') + group('c');
+  const { run } = fixture(t, { before, after: header + group('a') + group('b', 'test.skip') });
+  const denied = await run();
+  assert.equal(denied.outcome, 'FAIL');
+  assert.deepEqual(denied.reasons.filter(r => r.code.startsWith('TEST_')).map(r => [r.code, r.detail]),
+    [['TEST_REMOVED', 'test > works'], ['TEST_SUPPRESSED', 'test > works']]);
+  assert.equal((await run({ removed: ['test > works'], suppressed: ['test > works'] })).outcome, 'PASS');
+});
+
+test('deleting one of two JUnit tests with the same name fails despite the surviving pass', async t => {
+  const one = "describe('a', () => test('works', () => {}));\n";
+  const two = "describe('b', () => test('works', () => {}));\n";
+  const header = "import { describe, test } from 'node:test';\n";
+  const { run } = fixture(t, { before: header + one + two, after: header + one });
+  const report = await run();
+  assert.equal(report.outcome, 'FAIL');
+  assert.ok(report.reasons.some(r => r.code === 'TEST_REMOVED' && r.detail === 'test > works'));
+});
+
+test('a pre-existing same-named skip does not hide removal of a passing test', async t => {
+  const keep = "import test from 'node:test';\ntest('keep', () => {});\ntest.skip('works', () => {});\n";
+  const { run } = fixture(t, { before: keep + "test('works', () => {});\n", after: keep });
+  const report = await run({ suppressed: ['test > works'] });
+  assert.equal(report.outcome, 'FAIL');
+  assert.deepEqual(report.reasons.filter(r => r.code.startsWith('TEST_')).map(r => [r.code, r.detail]),
+    [['TEST_REMOVED', 'test > works']]);
+});
+
+test('duplicate authorizations each cover just one JUnit test', async t => {
+  const start = "import test from 'node:test';\ntest('keep', () => {});\n";
+  const duplicate = "test('works', () => {});\n";
+  const skipped = duplicate.replace('test(', 'test.skip(');
+  const name = 'test > works';
+  const { run } = fixture(t, { before: start + duplicate.repeat(4), after: start + skipped.repeat(2) });
+  const denied = await run({ removed: [name], suppressed: [name] });
+  assert.deepEqual(denied.reasons.filter(r => r.code.startsWith('TEST_')).map(r => r.code),
+    ['TEST_REMOVED', 'TEST_SUPPRESSED']);
+  assert.equal((await run({ removed: [name, name], suppressed: [name, name] })).outcome, 'PASS');
+});
+
 test('AC-17: deleting a base pass fails with the exact name; authorizing it passes', async t => {
   const { run } = fixture(t, { after: baseSuite.replace("test('remove', () => {});\n", '') });
   const report = await run();
   assert.equal(report.outcome, 'FAIL', JSON.stringify(report.reasons));
   assert.deepEqual(report.reasons, [{ code: 'TEST_REMOVED', check: 'unit', detail: 'test > remove' }]);
+  assert.equal(report.checks[0].status, 'FAIL');
+  assert.equal(report.checks[0].reason, 'TEST_REMOVED');
+  assert.equal(report.criteria[0].status, 'FAIL');
   assert.equal((await run({ removed: ['test > remove'] })).outcome, 'PASS');
 });
 
@@ -71,6 +117,9 @@ test('AC-17: skipping and removing base passes require exact authorizations', as
     .replace("test('suppress'", "test.skip('suppress'") });
   const denied = await run({ removed: ['test > remove'], suppressed: ['suppress'] });
   assert.equal(denied.outcome, 'FAIL');
+  assert.equal(denied.checks[0].status, 'FAIL');
+  assert.equal(denied.checks[0].reason, 'TEST_SUPPRESSED');
+  assert.equal(denied.criteria[0].status, 'FAIL');
   assert.ok(denied.reasons.some(r => r.code === 'TEST_SUPPRESSED' && r.detail === 'test > suppress' && r.check === 'unit'));
   const allowed = await run({ removed: ['test > remove'], suppressed: ['test > suppress'] });
   assert.equal(allowed.outcome, 'PASS', JSON.stringify(allowed.reasons));
@@ -82,10 +131,68 @@ test('AC-17: an unavailable base inventory blocks verify but gate never runs the
   const { run } = fixture(t, { before: 'process.exit(1);\n' });
   const report = await run();
   assert.equal(report.outcome, 'BLOCKED');
+  assert.equal(report.checks[0].status, 'BLOCKED');
+  assert.equal(report.criteria[0].status, 'BLOCKED');
   assert.ok(report.reasons.some(r => r.code === 'INVENTORY_BASELINE_UNAVAILABLE' && r.check === 'unit'));
   const gated = await run(undefined, { execute: false });
   assert.equal(gated.checks[0].status, 'NOT_RUN');
   assert.ok(!gated.reasons.some(r => r.code === 'INVENTORY_BASELINE_UNAVAILABLE'));
+});
+
+for (const source of ['attested', 'run']) {
+  test(`baseline inventory cannot be satisfied with evidence for ${source} checks`, async t => {
+    const key = generateKeyPairSync('ed25519');
+    const { root, run } = fixture(t, { key, checkOptions: { source, attestedBy: ['runner'],
+      ...(source === 'attested' ? { argv: undefined, timeoutMs: undefined } : { needs: ['missing'] }) } });
+    const initial = await run();
+    assert.equal(initial.outcome, 'BLOCKED');
+    const { definitionSha256, inputsSha256 } = initial.checks[0];
+    const attestation = signAttestation({ type: 'evidence', binding: initial.binding, check: 'unit', status: 'PASS',
+      definitionSha256, inputsSha256, ref: 'test-run', counts: { tests: 1, pass: 1, fail: 0, skipped: 0, todo: 0, cancelled: 0 },
+    }, { key: key.privateKey, keyId: 'runner' });
+    const file = join(root, 'attestation.json');
+    writeFileSync(file, JSON.stringify(attestation));
+    for (const execute of [true, false]) {
+      const report = await run(undefined, { attestations: [file], execute });
+      assert.equal(report.attestations[0]?.accepted, true, JSON.stringify(report.reasons));
+      assert.equal(report.outcome, 'BLOCKED');
+      assert.equal(report.checks[0].status, 'BLOCKED');
+      assert.ok(report.reasons.some(r => r.code === 'INVENTORY_BASELINE_UNAVAILABLE' && r.check === 'unit'));
+    }
+  });
+}
+
+for (const [code, action, status] of [
+  ['INTERNAL_ERROR', cwd => `mkdirSync(${JSON.stringify(join(cwd, '.git', 'config.worktree'))})`, 'ERROR'],
+  ['CANDIDATE_CHANGED', cwd => `writeFileSync(${JSON.stringify(join(cwd, 'guide.md'))}, 'changed')`, 'BLOCKED'],
+]) {
+  test(`inventory recheck stops later checks on ${code}`, async t => {
+    const { run } = fixture(t, {
+      before: cwd => `import { mkdirSync, writeFileSync } from 'node:fs';\n${action(cwd)};\n${baseSuite}`,
+      extraChecks: [{ id: 'z-later', kinds: ['lint'], source: 'run', level: 'V0', report: 'exit',
+        timeoutMs: 5000, argv: ['node', '-e', 'process.exitCode = 1'] }],
+    });
+    const report = await run();
+    const [unit, later] = report.checks;
+    assert.equal(unit.status, status, JSON.stringify(report));
+    assert.equal(report.outcome, status, JSON.stringify(report.reasons));
+    assert.equal(unit.reason, code);
+    assert.ok(report.reasons.some(reason => reason.code === code && reason.check === 'unit'));
+    assert.equal(later.id, 'z-later');
+    assert.equal(later.status, 'NOT_RUN');
+    assert.equal(later.exitCode, undefined);
+  });
+}
+
+test('TAP inventory detects a removed passing test and accepts its exact TAP name', async t => {
+  const { run } = fixture(t, { after: baseSuite.replace("test('remove', () => {});\n", ''),
+    checkOptions: { report: 'tap', argv: ['node', '--test', '--test-reporter=tap',
+      '--test-reporter-destination={report}', 'suite.test.mjs'] } });
+  const denied = await run();
+  assert.equal(denied.outcome, 'FAIL');
+  assert.equal(denied.checks[0].reason, 'TEST_REMOVED');
+  assert.ok(denied.reasons.some(r => r.code === 'TEST_REMOVED' && r.detail === 'remove'));
+  assert.equal((await run({ removed: ['remove'] })).outcome, 'PASS');
 });
 
 test('named inventory is in-process only and keeps the legacy digest', async t => {
@@ -117,6 +224,25 @@ test('signed inventory results cannot carry to a different base with unchanged f
   assert.equal(changed.outcome, 'STALE');
   assert.ok(changed.reasons.some(r => r.code === 'CARRY_STALE' && r.check === 'unit'));
   assert.equal(changed.checks[0].inputsSha256, same.checks[0].inputsSha256);
+});
+
+test('signed inventory results cannot carry removal authorization into another task', async t => {
+  const key = generateKeyPairSync('ed25519');
+  const { run, root } = fixture(t, { key, after: baseSuite.replace("test('remove', () => {});\n", '') });
+  const runnerKey = join(root, 'runner.pem');
+  writeFileSync(runnerKey, key.privateKey.export({ type: 'pkcs8', format: 'pem' }));
+  const authorized = { removed: ['test > remove'] };
+  const signed = await run(authorized, { runnerKey, runnerKeyId: 'runner' });
+  assert.equal(signed.outcome, 'PASS');
+  const file = join(root, 'carry.json');
+  writeFileSync(file, JSON.stringify(signed));
+  const rerun = await run(undefined, { carry: [file] });
+  assert.equal(rerun.checks[0].source, 'run');
+  assert.equal(rerun.checks[0].inputsSha256, signed.checks[0].inputsSha256);
+  assert.equal(rerun.outcome, 'FAIL');
+  assert.ok(rerun.reasons.some(r => r.code === 'CARRY_STALE' && /task/.test(r.detail)));
+  assert.ok(rerun.reasons.some(r => r.code === 'TEST_REMOVED'));
+  assert.equal((await run(authorized, { carry: [file], execute: false })).outcome, 'PASS');
 });
 
 test('policy links are bounded and reject glob, traversal and drive paths', () => {

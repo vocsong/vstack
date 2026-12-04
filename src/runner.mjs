@@ -162,7 +162,7 @@ export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime, signal
         try { parsed = parse(new TextDecoder('utf-8', { fatal: true }).decode(report), { cwd, isTestFile }); }
         catch { /* Invalid or incomplete report. */ }
       }
-      if ((reportPath && !report?.length) || (code === 0 && parse &&
+      if (parsed?.collectionErrors || (reportPath && !report?.length) || (code === 0 && parse &&
           (!parsed || parsed.counts.tests < Math.max(1, check.minTests ?? 1) || parsed.counts.pass !== parsed.counts.tests))) {
         problem = missing;
       }

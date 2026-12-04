@@ -30,6 +30,8 @@ export function carryForward(reports, check, fp, { policy, binding }) {
     }
     if (check.inventory === 'baseline' && (!binding?.base || report.binding?.base !== binding.base)) {
       reject('CARRY_STALE', 'inventory baseline differs from the current base');
+    } else if (check.inventory === 'baseline' && (!binding?.taskSha256 || report.binding?.taskSha256 !== binding.taskSha256)) {
+      reject('CARRY_STALE', 'inventory task differs from the current task');
     } else if (result.definitionSha256 !== fp.definitionSha256 || result.inputsSha256 !== fp.inputsSha256) {
       reject('CARRY_STALE', 'check fingerprint differs from the current one');
     } else {

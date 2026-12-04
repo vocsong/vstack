@@ -8,7 +8,7 @@ import { linkTargets, statIfPresent, treePath, withWorktree } from './worktree.m
 /** Replay a named test using only test files pinned to the candidate commit. */
 export function replay(options) { return withGitRun(() => runReplay(options)); }
 
-async function runReplay({ cwd, base, candidate, check, tests, name, links = check?.links ?? [], tmpDir, logsDir }) {
+async function runReplay({ cwd, base, candidate, check, tests, name, links = check?.links ?? [], tmpDir, logsDir, signal }) {
   if (check?.source !== 'run' || check.requiresAttestation || !['junit', 'json', 'tap'].includes(check.report)) {
     throw new Error('Replay requires an executable check with a junit, json or tap report');
   }
@@ -33,14 +33,15 @@ async function runReplay({ cwd, base, candidate, check, tests, name, links = che
   for (const key of ['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR', 'PATHEXT', 'HOME', 'USERPROFILE']) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
-  const context = { tmpDir, logsDir: logsDir === undefined ? undefined : outsideDirectory(cwd, logsDir), env, runtime };
+  const context = { tmpDir, signal, logsDir: logsDir === undefined ? undefined : outsideDirectory(cwd, logsDir), env, runtime };
   const reasons = [];
   const add = (code, detail) => reasons.push({ code, detail, check: check.id });
   const notRun = { id: check.id, kinds: check.kinds, source: 'run', status: 'NOT_RUN',
     definitionSha256: fp.definitionSha256, inputsSha256: null };
   let baseline = notRun, green = notRun;
   try {
-    await withWorktree({ cwd, commit: base, tmpDir, links }, async (tree, signal) => {
+    signal?.throwIfAborted();
+    await withWorktree({ cwd, commit: base, tmpDir, links }, async tree => {
       for (const { path, bytes } of files) {
         const location = treePath(tree, path, true);
         const info = statIfPresent(location);
@@ -48,10 +49,11 @@ async function runReplay({ cwd, base, candidate, check, tests, name, links = che
         writeFileSync(location, bytes);
       }
       // The red side's overlaid inputs do not have a single Git tree fingerprint.
-      baseline = { ...notRun, ...await executeCheck(check, { ...context, cwd: tree, signal }) };
+      baseline = { ...notRun, ...await executeCheck(check, { ...context, cwd: tree }) };
     });
   } catch (error) { add('BASE_SETUP_ERROR', error.message); }
 
+  signal?.throwIfAborted();
   const named = result => result[resultDetails]?.inventory.filter(test => test.name === name && !test.collection) ?? [];
   if (baseline.status !== 'NOT_RUN') {
     const matches = named(baseline);
@@ -62,6 +64,7 @@ async function runReplay({ cwd, base, candidate, check, tests, name, links = che
     else if (matches[0].status === 'pass') add('BASE_PASSED', name);
     else if (matches[0].status !== 'fail' || baseline.status !== 'FAIL' || !baseline.exitCode) add('BASE_NOT_FAILING', name);
   }
+  let otherFailures = false;
   try {
     recheckGitState(cwd, before, candidate, tmpDir);
     snapshot(cwd, base, candidate);
@@ -71,6 +74,9 @@ async function runReplay({ cwd, base, candidate, check, tests, name, links = che
     const matches = named(green);
     if (green[resultDetails]?.collectionErrors || green.status === 'ERROR' ||
         matches.length !== 1 || matches[0].status !== 'pass') add('CANDIDATE_NOT_PASSING', name);
+    else otherFailures = green.counts.fail > 0;
   } catch (error) { add('CANDIDATE_CHANGED', error.message); }
-  return { result: reasons.length ? 'INCONCLUSIVE' : 'CONFIRMED', baseline, candidate: green, reasons };
+  const result = reasons.length ? 'INCONCLUSIVE' : 'CONFIRMED';
+  if (otherFailures) add('CANDIDATE_NOT_PASSING', 'The named test passed, but other candidate tests failed');
+  return { result, baseline, candidate: green, reasons };
 }

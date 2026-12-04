@@ -36,7 +36,8 @@ export function decide({ plan, results, attestations, reasons }) {
     if (result?.log?.error) {
       all.push({ code: 'LOG_WRITE_ERROR', check: check.id, detail: `${check.id}: could not write check log` });
     }
-    if (status === 'PASS') continue;
+    if (status === 'PASS' || (Object.hasOwn(reasonOutcomes, result?.reason) && reasonOutcomes[result.reason] === status &&
+        reasons.some(reason => reason.check === check.id && reason.code === result.reason))) continue;
     const code = status === 'BLOCKED' && result?.reason === 'NOT_IMPLEMENTED' ? 'NOT_IMPLEMENTED' : statusCodes.get(status);
     const detail = `${check.id}: ${status}${result?.reason ? ` (${result.reason})` : ''}`;
     all.push({ code, check: check.id, detail: result?.detail ? `${detail}: ${result.detail}` : detail });
@@ -57,12 +58,6 @@ export function decide({ plan, results, attestations, reasons }) {
   if (reviewKeys.length === 2 && reviewKeys.every(keys => keys.length) &&
       !reviewKeys[0].some(key => reviewKeys[1].some(other => key !== other))) {
     all.push({ code: 'REVIEW_KEYS_NOT_DISTINCT', detail: 'reviewer and approver must use distinct keys' });
-  }
-  for (const reason of reasons) {
-    if (reason.code === 'TEST_REMOVED' || reason.code === 'TEST_SUPPRESSED') statuses.set(reason.check, 'FAIL');
-    else if (reason.code === 'INVENTORY_BASELINE_UNAVAILABLE' && ['PASS', 'WAIVED'].includes(statuses.get(reason.check))) {
-      statuses.set(reason.check, 'BLOCKED');
-    }
   }
   const criteria = plan.criteria.map(({ id, checks }) => {
     const members = checks.map(check => statuses.get(check) ?? 'NOT_RUN');

@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
 import { test } from 'node:test';
-import { executeCheck } from '../src/runner.mjs';
+import { executeCheck, resultDetails } from '../src/runner.mjs';
 import { plan } from '../src/plan.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -68,6 +68,16 @@ test('AC-06: real Vitest stdout reports fail closed even when the command exits 
   assert.equal(empty.status, 'FAIL');
   assert.equal(empty.reason, 'MISSING_OR_INCOMPLETE_TEST_SUMMARY');
   assert.equal(empty.reportSha256, sha(''));
+});
+
+test('a TAP suite hook failure fails even when the producer exits zero', async t => {
+  const ctx = setup(t);
+  const output = readFileSync(new URL('./fixtures/reports/node/hook.tap', import.meta.url), 'utf8');
+  const result = await executeCheck(check('tap', ['node', '-e', `process.stdout.write(${JSON.stringify(output)})`]), ctx);
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.status, 'FAIL');
+  assert.equal(result.reason, 'MISSING_OR_INCOMPLETE_TEST_SUMMARY');
+  assert.deepEqual(result[resultDetails], { inventory: [{ name: 'group > works', status: 'pass' }], collectionErrors: true });
 });
 
 for (const format of ['tap', 'junit']) {

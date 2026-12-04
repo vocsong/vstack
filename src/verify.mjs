@@ -174,8 +174,9 @@ async function verify(options, cleanupGitHome) {
       }
       if (runnable) {
         const env = commandEnv();
-        const runnerOptions = { cwd, tmpDir, logsDir, env, runtime };
+        const runnerOptions = { cwd, tmpDir, logsDir, env, runtime, signal: options.signal };
         for (const check of p.checks) {
+          if (options.signal?.aborted) runnable = false;
           const { requiresAttestation, ...definition } = check;
           const identity = { id: check.id, kinds: check.kinds, source: check.source };
           let fp;
@@ -212,11 +213,14 @@ async function verify(options, cleanupGitHome) {
           }
           result = { ...(result ?? { ...identity, status: 'NOT_RUN' }), ...fp };
           report.checks.push(result);
-          if (runnable && options.execute !== false && check.inventory === 'baseline') {
+          if (runnable && !options.signal?.aborted && options.execute !== false && check.inventory === 'baseline') {
             const runCheck = (baselineCheck, context) => executeCheck(baselineCheck, {
               ...runnerOptions, ...(typeof context === 'string' ? { cwd: context } : context),
             });
-            try { reasons.push(...await compareInventory(check, { cwd, base, candidate, task, tmpDir, logsDir, runCheck }, result)); }
+            try {
+              reasons.push(...await compareInventory(check, { cwd, base, candidate, task, tmpDir, logsDir, runCheck }, result));
+              if (result.reason === 'CANDIDATE_CHANGED' || result.reason === 'INTERNAL_ERROR') runnable = false;
+            }
             catch (error) { hookFailed(error, 'compareInventory', check.id); }
           }
         }
@@ -232,10 +236,25 @@ async function verify(options, cleanupGitHome) {
             if (type === 'waiver') waivers.set(payload.check, payload);
             if (type === 'evidence' && (!evidence.has(payload.check) || payload.status === 'FAIL')) evidence.set(payload.check, payload);
           }
+          const inventoryChecks = new Map(p.checks.filter(check => check.inventory === 'baseline').map(check => [check.id, check]));
           report.checks = report.checks.map(result => {
             const waiver = waivers.get(result.id);
-            if (waiver) return { ...result, status: 'WAIVED', reason: waiver.reason };
             const attested = evidence.get(result.id);
+            const inventory = inventoryChecks.get(result.id);
+            if (inventory) {
+              if (result.status === 'BLOCKED' || result.reason === 'INTERNAL_ERROR' ||
+                  ['TEST_REMOVED', 'TEST_SUPPRESSED'].includes(result.reason)) return result;
+              const fromEvidence = attested && (attested.status !== 'PASS' || !['FAIL', 'ERROR'].includes(result.status));
+              if (inventory.requiresAttestation || inventory.source === 'attested' ||
+                  (fromEvidence && (result.source !== 'carried' || attested.status === 'FAIL')) ||
+                  (waiver && options.execute === false && result.source !== 'carried')) {
+                const code = 'INVENTORY_BASELINE_UNAVAILABLE';
+                reasons.push({ code, detail: 'Baseline inventory requires a vstack run or a same-base, same-task carried result', check: result.id });
+                return { ...result, status: 'BLOCKED', reason: code };
+              }
+              if (result.source === 'carried') return result;
+            }
+            if (waiver) return { ...result, status: 'WAIVED', reason: waiver.reason };
             // An attested PASS cannot hide a failure observed in this run.
             if (!attested || (attested.status === 'PASS' && ['FAIL', 'ERROR'].includes(result.status)) || result.status === 'BLOCKED') return result;
             const { id, kinds, definitionSha256, inputsSha256 } = result;

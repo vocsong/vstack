@@ -12,7 +12,7 @@ const local = ['check', 'test', 'name', 'link', 'logs'];
 const repeated = new Set(['test', 'link']);
 const options = Object.fromEntries([...common, ...local].map(name => [name, { type: 'string', multiple: repeated.has(name) }]));
 
-export default async function run(raw) {
+export default async function run(raw, { signal } = {}) {
   let tmpDir, binding = null;
   const invalid = reasons => ({ value: { result: 'INCONCLUSIVE', binding, baseline: null, candidate: null, reasons }, exitCode: 2 });
   try {
@@ -35,7 +35,7 @@ export default async function run(raw) {
     const { cwd } = prepared;
     tmpDir = mkdtempSync(join(requireOutside(cwd, tmpdir(), { allowMissing: false }), 'vstack-replay-'));
     const result = await replay({ ...parsed, cwd, check, tests: values.test, name: values.name,
-      links: values.link, tmpDir, logsDir: values.logs });
+      links: values.link, tmpDir, logsDir: values.logs, signal });
     return { value: { binding, ...result }, exitCode: result.result === 'CONFIRMED' ? 0 : 1 };
   } catch (error) {
     return invalid([{ code: 'INVALID_INPUT', detail: error.message }]);

@@ -72,8 +72,8 @@ export function parse(text, { isTestFile } = {}) {
     }
     // A failed suite must not disappear into an otherwise green inventory (e.g. a hook failure).
     else if (status === 'fail' || status === 'cancelled') {
-      // The summary may legitimately omit a failing suite if a child already failed.
-      // A suite-only failure is still indicated by Node's nonzero exit.
+      // Node's counters exclude suite containers, so the runner needs this
+      // separate marker even when the summary says every test passed.
       if (failureType !== 'subtestsFailed') collectionErrors = true;
       if (!counts.fail && !counts.cancelled && !collectionErrors) return null;
     }

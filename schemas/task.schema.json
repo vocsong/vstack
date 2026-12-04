@@ -88,7 +88,6 @@
       "properties": {
         "removed": {
           "type": "array",
-          "uniqueItems": true,
           "items": {
             "type": "string",
             "pattern": "\\S"
@@ -96,7 +95,6 @@
         },
         "suppressed": {
           "type": "array",
-          "uniqueItems": true,
           "items": {
             "type": "string",
             "pattern": "\\S"

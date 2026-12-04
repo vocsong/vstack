@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync, unlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +10,7 @@ import { sha256 } from '../src/policy.mjs';
 const cli = fileURLToPath(new URL('../bin/vstack.mjs', import.meta.url));
 const file = 'regression.test.mjs';
 
-function fixture(t, oldSource, defaults = false) {
+function fixture(t, oldSource, { defaults = false, reporter = 'junit', extraTests = '' } = {}) {
   const root = mkdtempSync(join(tmpdir(), 's4-replay-')), cwd = join(root, 'repo');
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(cwd);
@@ -26,15 +26,15 @@ function fixture(t, oldSource, defaults = false) {
   mkdirSync(join(cwd, '.vstack'));
   put('.vstack/policy.json', JSON.stringify({ version: 2, keys: [], rules: [], protected: [],
     fallback: { id: 'fallback', level: 'V0', require: ['unit'] }, checks: [{ id: 'unit', kinds: ['unit'],
-      source: 'run', level: 'V0', report: 'junit', timeoutMs: 5000, ...(defaults ? { links: ['deps'] } : {}),
-      argv: ['node', '--test', '--test-reporter=junit', '--test-reporter-destination={report}', file] }] }));
+      source: 'run', level: 'V0', report: reporter, timeoutMs: 5000, ...(defaults ? { links: ['deps'] } : {}),
+      argv: ['node', '--test', `--test-reporter=${reporter}`, '--test-reporter-destination={report}', file] }] }));
   const base = commit('base');
   put('subject.mjs', 'export default 42;\n');
   put(file, `import test from 'node:test';
 import assert from 'node:assert/strict';
 import value from './subject.mjs';
 import expected from './deps/expected.mjs';
-test('regression', () => assert.equal(value, expected));\n`);
+test('regression', () => assert.equal(value, expected));\n${extraTests}`);
   const candidate = commit('candidate');
   mkdirSync(join(cwd, 'deps'));
   const dependency = join(cwd, 'deps', 'expected.mjs');
@@ -45,7 +45,7 @@ test('regression', () => assert.equal(value, expected));\n`);
   writeFileSync(taskFile, task);
   const args = [cli, 'replay', '--workspace', cwd, '--base', base, '--candidate', candidate,
     '--task', taskFile, '--task-sha256', sha256(task), '--check', 'unit', '--test', file,
-    '--name', 'test > regression', ...(defaults ? [] : ['--link', 'deps'])];
+    '--name', reporter === 'tap' ? 'regression' : 'test > regression', ...(defaults ? [] : ['--link', 'deps'])];
   return { root, cwd, git, args, base, candidate, dependency };
 }
 
@@ -71,6 +71,39 @@ test('AC-16: named assertion fails on base and passes on candidate; linked files
   assert.equal(result.candidate.counts.pass, 1);
 });
 
+test('TAP replay confirms a named pass and notes other failing tests', t => {
+  const r = fixture(t, 'export default 41;\n', { reporter: 'tap',
+    extraTests: "test('other', () => assert.notEqual(value, expected));\n" });
+  const { status, result } = run(r);
+  assert.equal(status, 0);
+  assert.equal(result.result, 'CONFIRMED');
+  assert.equal(result.candidate.counts.pass, 1);
+  assert.equal(result.candidate.counts.fail, 1);
+  assert.deepEqual(result.reasons.map(reason => reason.code), ['CANDIDATE_NOT_PASSING']);
+});
+
+test('TAP replay is inconclusive when the candidate named test passes but a suite hook fails', t => {
+  const r = fixture(t, 'export default 41;\n', { reporter: 'tap', extraTests: `
+import { after, describe } from 'node:test';
+if (value === expected) describe('group', () => {
+  test('other', () => {});
+  after(() => { throw new Error('hook'); });
+});` });
+  const { status, result } = run(r);
+  assert.equal(status, 1);
+  assert.equal(result.result, 'INCONCLUSIVE');
+  assert.ok(result.reasons.some(reason => reason.code === 'CANDIDATE_NOT_PASSING'));
+});
+
+test('replay help names the required inputs and optional flags', () => {
+  const usage = execFileSync(process.execPath, [cli, 'replay', '--help'], { encoding: 'utf8' });
+  const replayUsage = usage.slice(usage.indexOf('  vstack replay'), usage.indexOf('\nPolicy defaults'));
+  for (const flag of ['workspace', 'base', 'candidate', 'task', 'task-sha256', 'policy-from-base', 'policy',
+    'policy-sha256', 'available', 'check', 'test', 'name', 'link', 'logs']) {
+    assert.match(replayUsage, new RegExp(`--${flag} `));
+  }
+});
+
 test('AC-16: a file-level failure is not an assertion even under its inventory name', t => {
   const r = fixture(t, "import './missing.mjs';\n");
   const { status, result } = run(r, r.args.map(arg => arg === 'test > regression' ? `test > ${file}` : arg));
@@ -81,12 +114,30 @@ test('AC-16: a file-level failure is not an assertion even under its inventory n
 });
 
 test('AC-16: base already passes; policy links are used when --link is absent', t => {
-  const { status, result } = run(fixture(t, 'export default 42;\n', true));
+  const { status, result } = run(fixture(t, 'export default 42;\n', { defaults: true }));
   assert.equal(status, 1);
   assert.deepEqual(result.reasons.map(reason => reason.code), ['BASE_PASSED']);
 });
 
-test('replay rejects an external link target and cleans up a partially linked worktree', t => {
+test('cleanup unlinks both a renamed dependency and a link created by the base run', t => {
+  const r = fixture(t, root => `import { mkdirSync, renameSync, symlinkSync } from 'node:fs';
+import { join } from 'node:path';
+mkdirSync('nested');
+symlinkSync(${JSON.stringify(join(root, 'outside'))}, 'nested/extra', process.platform === 'win32' ? 'junction' : 'dir');
+renameSync('deps', 'nested/renamed');
+export default 41;
+`);
+  const outside = join(r.root, 'outside');
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'sentinel'), 'intact');
+  const { status, result } = run(r);
+  assert.equal(readFileSync(join(outside, 'sentinel'), 'utf8'), 'intact');
+  assert.equal(status, 1);
+  assert.ok(result.reasons.some(reason => reason.code === 'BASE_SETUP_ERROR' && /missing.*deps/i.test(reason.detail)),
+    JSON.stringify(result.reasons));
+});
+
+test('replay rejects external and nested link targets as invalid input', t => {
   const r = fixture(t, 'export default 41;\n');
   symlinkSync(r.root, join(r.cwd, 'deps', 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
   let external;
@@ -96,11 +147,12 @@ test('replay rejects an external link target and cleans up a partially linked wo
   assert.match(external.result.reasons[0].detail, /inside the workspace/);
   mkdirSync(join(r.cwd, 'deps', 'child'));
   const conflicting = run(r, [...r.args, '--link', 'deps/child']);
-  assert.equal(conflicting.status, 1);
-  assert.deepEqual(conflicting.result.reasons.map(reason => reason.code), ['BASE_SETUP_ERROR']);
+  assert.equal(conflicting.status, 2);
+  assert.deepEqual(conflicting.result.reasons.map(reason => reason.code), ['INVALID_INPUT']);
+  assert.match(conflicting.result.reasons[0].detail, /nested link/i);
 });
 
-test('AC-16: signal during the base run removes the worktree without traversing its link', t => {
+function interruptedReplay(t, signal, exitCode) {
   // The base signals readiness only when its child has actually loaded the linked directory.
   const r = fixture(t, root => `import './deps/expected.mjs';
 import { writeFileSync } from 'node:fs';
@@ -113,15 +165,23 @@ export default 41;
 const poll = setInterval(() => {
   if (!existsSync(${JSON.stringify(join(r.root, 'ready'))})) return;
   clearInterval(poll);
-  if (process.platform === 'win32') process.emit('SIGTERM', 'SIGTERM');
-  else process.kill(process.pid, 'SIGTERM');
+  if (process.platform === 'win32') process.emit(${JSON.stringify(signal)}, ${JSON.stringify(signal)});
+  else process.kill(process.pid, ${JSON.stringify(signal)});
 }, 50);
 poll.unref();`;
+  const scratch = join(r.root, 'scratch');
+  mkdirSync(scratch);
   const p = spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`, ...r.args],
-    { encoding: 'utf8', timeout: 30_000 });
+    { encoding: 'utf8', timeout: 30_000, env: { ...process.env, TMPDIR: scratch, TEMP: scratch, TMP: scratch } });
   assert.ifError(p.error);
   assert.equal(p.stderr, '');
-  assert.equal(p.status, 143);
+  assert.equal(p.status, exitCode);
   assert.equal(readFileSync(r.dependency, 'utf8'), 'export default 42;\n');
   assert.equal(r.git('worktree', 'list', '--porcelain').split('\n').filter(line => line.startsWith('worktree ')).length, 1);
-});
+  assert.deepEqual(readdirSync(scratch), [], 'including vstack-replay-* and vstack-git-*');
+}
+
+for (const [signal, exitCode] of [['SIGTERM', 143], ['SIGHUP', 129]]) {
+  test(`AC-16: ${signal} during replay cleans the worktree and outer temporary directories`,
+    t => interruptedReplay(t, signal, exitCode));
+}
