@@ -188,7 +188,7 @@ async function verify(options, cleanupGitHome) {
           let result;
           if (runnable) {
             try {
-              const { carryReasons = [], ...carried } = carryForward(carries, check, fp, { policy }) ?? {};
+              const { carryReasons = [], ...carried } = carryForward(carries, check, fp, { policy, binding }) ?? {};
               reasons.push(...carryReasons);
               if (carried.status && (carried.status === 'PASS' || options.execute === false)) result = carried;
             } catch (error) { hookFailed(error, 'carryForward', check.id); }

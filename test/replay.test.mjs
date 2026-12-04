@@ -1,0 +1,127 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { sha256 } from '../src/policy.mjs';
+
+const cli = fileURLToPath(new URL('../bin/vstack.mjs', import.meta.url));
+const file = 'regression.test.mjs';
+
+function fixture(t, oldSource, defaults = false) {
+  const root = mkdtempSync(join(tmpdir(), 's4-replay-')), cwd = join(root, 'repo');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(cwd);
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  git('config', 'core.autocrlf', 'false');
+  git('config', 'user.email', 'test@example.invalid');
+  git('config', 'user.name', 'Test');
+  const put = (path, text) => writeFileSync(join(cwd, path), text);
+  const commit = name => { git('add', '.'); git('commit', '-qm', name); return git('rev-parse', 'HEAD'); };
+  put('subject.mjs', typeof oldSource === 'function' ? oldSource(root) : oldSource);
+  put('.gitignore', '/deps/\n');
+  mkdirSync(join(cwd, '.vstack'));
+  put('.vstack/policy.json', JSON.stringify({ version: 2, keys: [], rules: [], protected: [],
+    fallback: { id: 'fallback', level: 'V0', require: ['unit'] }, checks: [{ id: 'unit', kinds: ['unit'],
+      source: 'run', level: 'V0', report: 'junit', timeoutMs: 5000, ...(defaults ? { links: ['deps'] } : {}),
+      argv: ['node', '--test', '--test-reporter=junit', '--test-reporter-destination={report}', file] }] }));
+  const base = commit('base');
+  put('subject.mjs', 'export default 42;\n');
+  put(file, `import test from 'node:test';
+import assert from 'node:assert/strict';
+import value from './subject.mjs';
+import expected from './deps/expected.mjs';
+test('regression', () => assert.equal(value, expected));\n`);
+  const candidate = commit('candidate');
+  mkdirSync(join(cwd, 'deps'));
+  const dependency = join(cwd, 'deps', 'expected.mjs');
+  writeFileSync(dependency, 'export default 42;\n');
+  const task = JSON.stringify({ version: 2, id: 's4', implementer: { id: 'builder', family: 'openai' },
+    level: 'V0', scope: { include: ['**'] }, criteria: [{ id: 'AC-16', description: 'Replay', checks: ['unit'] }] });
+  const taskFile = join(root, 'task.json');
+  writeFileSync(taskFile, task);
+  const args = [cli, 'replay', '--workspace', cwd, '--base', base, '--candidate', candidate,
+    '--task', taskFile, '--task-sha256', sha256(task), '--check', 'unit', '--test', file,
+    '--name', 'test > regression', ...(defaults ? [] : ['--link', 'deps'])];
+  return { root, cwd, git, args, base, candidate, dependency };
+}
+
+function run(r, args = r.args) {
+  const p = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 30_000 });
+  assert.ifError(p.error);
+  assert.equal(p.stderr, '');
+  const result = JSON.parse(p.stdout);
+  assert.equal(readFileSync(r.dependency, 'utf8'), 'export default 42;\n');
+  assert.equal(r.git('worktree', 'list', '--porcelain').split('\n').filter(line => line.startsWith('worktree ')).length, 1);
+  assert.equal(r.git('status', '--porcelain'), '');
+  return { status: p.status, result };
+}
+
+test('AC-16: named assertion fails on base and passes on candidate; linked files survive', t => {
+  const r = fixture(t, 'export default 41;\n');
+  const { status, result } = run(r);
+  assert.equal(status, 0, JSON.stringify(result));
+  assert.equal(result.result, 'CONFIRMED');
+  assert.equal(result.binding.base, r.base);
+  assert.equal(result.binding.candidate, r.candidate);
+  assert.equal(result.baseline.counts.fail, 1);
+  assert.equal(result.candidate.counts.pass, 1);
+});
+
+test('AC-16: a file-level failure is not an assertion even under its inventory name', t => {
+  const r = fixture(t, "import './missing.mjs';\n");
+  const { status, result } = run(r, r.args.map(arg => arg === 'test > regression' ? `test > ${file}` : arg));
+  assert.equal(status, 1, JSON.stringify(result));
+  assert.equal(result.result, 'INCONCLUSIVE');
+  assert.equal(result.baseline.counts.fail, 1);
+  assert.ok(result.reasons.some(reason => reason.code === 'BASE_COLLECTION_ERROR'));
+});
+
+test('AC-16: base already passes; policy links are used when --link is absent', t => {
+  const { status, result } = run(fixture(t, 'export default 42;\n', true));
+  assert.equal(status, 1);
+  assert.deepEqual(result.reasons.map(reason => reason.code), ['BASE_PASSED']);
+});
+
+test('replay rejects an external link target and cleans up a partially linked worktree', t => {
+  const r = fixture(t, 'export default 41;\n');
+  symlinkSync(r.root, join(r.cwd, 'deps', 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
+  let external;
+  try { external = run(r, [...r.args.slice(0, -1), 'deps/escape']); }
+  finally { unlinkSync(join(r.cwd, 'deps', 'escape')); }
+  assert.equal(external.status, 2);
+  assert.match(external.result.reasons[0].detail, /inside the workspace/);
+  mkdirSync(join(r.cwd, 'deps', 'child'));
+  const conflicting = run(r, [...r.args, '--link', 'deps/child']);
+  assert.equal(conflicting.status, 1);
+  assert.deepEqual(conflicting.result.reasons.map(reason => reason.code), ['BASE_SETUP_ERROR']);
+});
+
+test('AC-16: signal during the base run removes the worktree without traversing its link', t => {
+  // The base signals readiness only when its child has actually loaded the linked directory.
+  const r = fixture(t, root => `import './deps/expected.mjs';
+import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(join(root, 'ready'))}, 'ready');
+await new Promise(resolve => setTimeout(resolve, 1750));
+export default 41;
+`);
+  // No TerminateProcess on Windows: emit the event that Node exposes for a catchable console signal.
+  const preload = `import { existsSync } from 'node:fs';
+const poll = setInterval(() => {
+  if (!existsSync(${JSON.stringify(join(r.root, 'ready'))})) return;
+  clearInterval(poll);
+  if (process.platform === 'win32') process.emit('SIGTERM', 'SIGTERM');
+  else process.kill(process.pid, 'SIGTERM');
+}, 50);
+poll.unref();`;
+  const p = spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`, ...r.args],
+    { encoding: 'utf8', timeout: 30_000 });
+  assert.ifError(p.error);
+  assert.equal(p.stderr, '');
+  assert.equal(p.status, 143);
+  assert.equal(readFileSync(r.dependency, 'utf8'), 'export default 42;\n');
+  assert.equal(r.git('worktree', 'list', '--porcelain').split('\n').filter(line => line.startsWith('worktree ')).length, 1);
+});

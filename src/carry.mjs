@@ -4,7 +4,7 @@ import { advisoryReasonCodes } from './gate.mjs';
 const commitId = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 
 /** Select one result, retaining a carryReasons entry for each rejected report covering the check. */
-export function carryForward(reports, check, fp, { policy }) {
+export function carryForward(reports, check, fp, { policy, binding }) {
   const identity = { id: check.id, kinds: check.kinds, source: check.source, ...fp };
   const carryReasons = [];
   let usable;
@@ -28,7 +28,9 @@ export function carryForward(reports, check, fp, { policy }) {
       reject('CARRY_NOT_USABLE', 'report does not contain a usable run PASS');
       continue;
     }
-    if (result.definitionSha256 !== fp.definitionSha256 || result.inputsSha256 !== fp.inputsSha256) {
+    if (check.inventory === 'baseline' && (!binding?.base || report.binding?.base !== binding.base)) {
+      reject('CARRY_STALE', 'inventory baseline differs from the current base');
+    } else if (result.definitionSha256 !== fp.definitionSha256 || result.inputsSha256 !== fp.inputsSha256) {
       reject('CARRY_STALE', 'check fingerprint differs from the current one');
     } else {
       usable ??= { ...result, source: 'carried', carriedFrom: candidate };

@@ -14,6 +14,7 @@ export function parse(text, { isTestFile } = {}) {
     counts[key] = Number(entries[0][1]);
   }
   const filePasses = new Set();
+  let collectionErrors = false;
   const parents = [], inventory = [], suppressedSuites = [], lines = text.split(/\r?\n/);
   for (let i = 1; i < lines.length; i++) {
     const header = /^( *)# Subtest: (.*)$/.exec(lines[i]);
@@ -37,7 +38,7 @@ export function parse(text, { isTestFile } = {}) {
     } else if (current ? indent.length < current.indent : indent.length !== 0) return null;
 
     if (parents.length) parents.at(-1).hasChildren = true;
-    let suite = false, test = false;
+    let suite = false, test = false, failureType, fileExit = false;
     const yaml = `${indent}  `;
     if (lines[i + 1] === `${yaml}---`) {
       i += 2;
@@ -48,13 +49,19 @@ export function parse(text, { isTestFile } = {}) {
         if (detail === "type: 'suite'") suite = true;
         if (detail === "type: 'test'") test = true;
         const failure = /^failureType: '([^']+)'$/.exec(detail);
+        if (failure) failureType = failure[1];
         if (status === 'fail' && failure && cancellations.has(failure[1])) status = 'cancelled';
+        if (/^exitCode: (?:\d+|~|null)$/.test(detail)) fileExit = true;
       }
       if (i === lines.length) return null;
     }
     // Node counts nested test() calls (and their parent), but not describe() containers.
     const item = { name: [...parents.map(p => p.name), name].map(unescapeName).join(' > '), status };
     if (!suite) {
+      if (status === 'fail' && (fileExit || ['hookFailed', 'uncaughtException', 'unhandledRejection'].includes(failureType) ||
+          (!indent.length && !current?.hasChildren && isTestFile?.(item.name)))) {
+        Object.defineProperty(item, 'collection', { value: true });
+      }
       inventory.push(item);
       if (test && status === 'pass' && !indent.length && current && !current.hasChildren && isTestFile?.(item.name)) {
         filePasses.add(item);
@@ -67,7 +74,8 @@ export function parse(text, { isTestFile } = {}) {
     else if (status === 'fail' || status === 'cancelled') {
       // The summary may legitimately omit a failing suite if a child already failed.
       // A suite-only failure is still indicated by Node's nonzero exit.
-      if (!counts.fail && !counts.cancelled) return null;
+      if (failureType !== 'subtestsFailed') collectionErrors = true;
+      if (!counts.fail && !counts.cancelled && !collectionErrors) return null;
     }
   }
   const actual = countInventory(inventory);
@@ -75,5 +83,5 @@ export function parse(text, { isTestFile } = {}) {
   const omitted = countInventory(suppressedSuites);
   if (parents.length || fields.some(key => counts[key] !== actual[key] - omitted[key])) return null;
   const collected = inventory.filter(item => !filePasses.has(item));
-  return { counts: countInventory(collected), inventory: collected };
+  return { counts: countInventory(collected), inventory: collected, ...(collectionErrors ? { collectionErrors } : {}) };
 }

@@ -5,6 +5,7 @@ const reasonOutcomes = {
   CHECK_FAILED: 'FAIL', CHECK_ERROR: 'ERROR', INTERNAL_ERROR: 'ERROR',
   CHECK_STALE: 'STALE', INVALID_EVIDENCE: 'STALE',
   CHECK_WAIVED: 'PASS_WITH_EXCEPTIONS',
+  TEST_REMOVED: 'FAIL', TEST_SUPPRESSED: 'FAIL', INVENTORY_BASELINE_UNAVAILABLE: 'BLOCKED',
 };
 
 // Rejected inputs cannot satisfy a requirement. They don't defeat other current,
@@ -56,6 +57,12 @@ export function decide({ plan, results, attestations, reasons }) {
   if (reviewKeys.length === 2 && reviewKeys.every(keys => keys.length) &&
       !reviewKeys[0].some(key => reviewKeys[1].some(other => key !== other))) {
     all.push({ code: 'REVIEW_KEYS_NOT_DISTINCT', detail: 'reviewer and approver must use distinct keys' });
+  }
+  for (const reason of reasons) {
+    if (reason.code === 'TEST_REMOVED' || reason.code === 'TEST_SUPPRESSED') statuses.set(reason.check, 'FAIL');
+    else if (reason.code === 'INVENTORY_BASELINE_UNAVAILABLE' && ['PASS', 'WAIVED'].includes(statuses.get(reason.check))) {
+      statuses.set(reason.check, 'BLOCKED');
+    }
   }
   const criteria = plan.criteria.map(({ id, checks }) => {
     const members = checks.map(check => statuses.get(check) ?? 'NOT_RUN');
