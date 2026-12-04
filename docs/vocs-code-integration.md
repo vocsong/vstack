@@ -12,6 +12,8 @@ Part IX of the [AEVF specification](AEVF_v1.0_Agentic_Engineering_Verification_F
 | Owner waivers | A signed `waiver` from an allowlisted `approver` for an explicitly waivable check. Report the exception; never equate it to ordinary PASS. |
 | `.vocs/playbooks/formal/*` procedure documents | Define `formal` checks with `procedure`. For an external manual proof, use an `attested` check with `attestedBy` and a signed result. |
 
+In base mode the controller chooses the applied policy by choosing the base. The controller computes the base from a protected branch or merge target the implementer cannot write to (for example, `git merge-base origin/main <candidate>` against a trusted ref), never from an agent-supplied base. Only `base..candidate` edits are proposals. If no such source exists, use an owner-pinned external policy.
+
 ## Worked port: AC-18 on Windows
 
 The [policy](../examples/vocs-code/policy.json) and [task](../examples/vocs-code/task.json) are a **focused integration fixture**, not a replacement for Vocs Code's full policy. The original rules have no AEVF levels; the port makes that decision explicit:

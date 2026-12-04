@@ -10,10 +10,10 @@ The owner supplies a v2 [task](../schemas/task.schema.json) as UTF-8 JSON outsid
 
 Choose one source for the v2 [policy](../schemas/policy.schema.json):
 
-- **Base (default):** read the regular Git blob at `.vstack/policy.json` from the base commit. Use `--policy-from-base` only to select another literal repo-relative path. The base must already contain a valid policy; bootstrap it through a separate owner-controlled process.
-- **Pinned:** use `--policy` and `--policy-sha256` with a trusted external JSON file and a previously approved digest. Do not compute trust pins from candidate-supplied files during a gate run.
+- **Base (default):** read the regular Git blob at `.vstack/policy.json` from the base commit. Whoever chooses the base chooses the applied policy. The controller must select the base from a protected branch or merge target the implementer cannot write to, never accept a base from the agent. For example, the controller computes `git merge-base origin/main <candidate>` using a trusted, up-to-date `origin/main`. Use `--policy-from-base` only to select another literal repo-relative path. The base must already contain a valid policy; bootstrap it through a separate owner-controlled process.
+- **Pinned:** if no such protected source exists, use `--policy` and `--policy-sha256` with a trusted external JSON file and a previously approved digest. Do not compute trust pins from candidate-supplied files during a gate run.
 
-Both modes report repo policy changes under `proposals` without applying them, including when pinned policy comes from a different file. A malformed proposal may be reported as unavailable. Review proposals separately.
+Both modes report repo policy changes in `base..candidate` under `proposals` without applying them, including when pinned policy comes from a different file. Changes already in the base are not proposals. A malformed proposal may be reported as unavailable. Review proposals separately.
 
 ## Plan and configure checks
 
@@ -93,7 +93,7 @@ Feed one envelope or an array per `--attestations` file; the flag can repeat. `v
 
 **Windows:** check argv beginning with `node` uses the same Node executable as vstack. Bare executable names are resolved on PATH outside the workspace. `.cmd` and `.bat` shims are refused with `SHELL_SHIM_UNSUPPORTED`; use `node <entry.js>` (e.g. the Vitest entry point in the [Vocs Code policy](../examples/vocs-code/policy.json)), not `npm.cmd` or a shell command string.
 
-**CI:** pin the verifier outside the checkout, supply inputs and artifact paths from trusted job configuration, and use a disposable, isolated runner without candidate-accessible secrets. Keep the gate's result channel under the trusted supervisor's control, and bind the forge job status to the exact candidate. Rerun after changes. The forge and the owner decide whether to merge or release. These rules also apply to local runs; don't run untrusted commits directly on your workstation.
+**CI and local:** the controller computes `--base` from a protected branch or merge target the implementer cannot write to (for example, `git merge-base origin/main "$HEAD_SHA"`); never use a base supplied by the agent. Use pinned policy if no such source exists. Pin the verifier outside the checkout, supply inputs and artifact paths from trusted configuration, and use a disposable, isolated runner without candidate-accessible secrets. Keep the gate's result channel under the trusted supervisor's control, and bind the forge job status to the exact candidate. Rerun after changes. The forge and the owner decide whether to merge or release. These rules also apply to local runs; don't run untrusted commits directly on your workstation.
 
 **v0.3 direction (not a change to v0.2 gates):** verification runs independently of CI by default, with no local keys. Unsigned local records remain advisory; projects can opt into signing keys and extra CI gates. Release is the default CI gate in the onboarding design.
 
