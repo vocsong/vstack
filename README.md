@@ -38,6 +38,7 @@ Agents submit only the candidate ID; local checks are advisory. Only report PASS
 | `vstack attest` | Sign a review, evidence statement, waiver or approval. |
 | `vstack gate` | Decide using eligible signed evidence without running checks. |
 | `vstack replay` | Check that a named test goes red on the base and green on the candidate. See [replay flags and exit codes](docs/operator-guide.md#replay-and-baseline-inventory). |
+| `vstack onboard` | Discover project checks, write `.vstack/` policy + overlay, wire project hooks/MCP/workflow, and prove the setup. See [onboarding guide](docs/onboarding.md). |
 
 ```sh
 node cli/vstack.mjs --help
@@ -53,4 +54,4 @@ node cli/vstack.mjs --help
 | 5 | ERROR |
 | 6 | PASS_WITH_EXCEPTIONS |
 
-Start with the [operator guide](docs/operator-guide.md) and [threat model](docs/threat-model.md). See the [Vocs Code integration](docs/vocs-code-integration.md), [v0.2 deviations](docs/spec-deviations.md), and [AEVF v1.0 specification (PDF)](docs/AEVF_v1.0_Agentic_Engineering_Verification_Framework.pdf).
+Start with the [operator guide](docs/operator-guide.md) and [threat model](docs/threat-model.md). For project setup and adapters, see [onboarding](docs/onboarding.md), [hooks](docs/hooks.md), [MCP server](docs/mcp.md), [learning loop](docs/history.md), and [project CI & release gate](docs/project-ci.md). See also the [Vocs Code integration](docs/vocs-code-integration.md), [v0.2 deviations](docs/spec-deviations.md), and [AEVF v1.0 specification (PDF)](docs/AEVF_v1.0_Agentic_Engineering_Verification_Framework.pdf).

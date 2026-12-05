@@ -37,8 +37,9 @@ at user scope by default; add `-l` only when you want project-local settings. Op
 put the CLI on your PATH.
 
 Both harness installs expose `skills/` only. They do not activate a global hook, Pi extension
-or MCP server. Project onboarding will wire those separately; Pi does not load the builder-wake
-source under `skills/vfeature/pi/` as an extension from this package.
+or MCP server. Project onboarding (see the [onboarding guide](onboarding.md)) wires those
+separately; Pi does not load the builder-wake source under `skills/vfeature/pi/` as an extension
+from this package.
 
 ## CLI pin and CI
 

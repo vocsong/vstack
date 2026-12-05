@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fail, HistoryError, requestJSON, rawLine, shape } from './records.mjs';
 import { record } from './store.mjs';
 import { inspect, pending, publish } from './github.mjs';
@@ -73,4 +73,9 @@ async function main() {
   }
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) await main();
+const isDirectRun = (() => {
+  if (!process.argv[1]) return false;
+  try { return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url)); }
+  catch { return pathToFileURL(resolve(process.argv[1])).href === import.meta.url; }
+})();
+if (isDirectRun) await main();
