@@ -29,18 +29,27 @@ copy goes stale; a pointer stays true.
 
 ## 2. Grill the gaps (decisions — ask)
 
-Only what the repo can't tell you, one question at a time, with your recommendation. Typical:
+Run `vstack onboard --workspace <repo> --questions` first so you only ask undiscoverable decisions,
+one question at a time, with your recommendation. The **first question always offers the `light` /
+`standard` / `strict` preset** with discovery's recommendation. Remaining decisions:
 - Auto-merge, or hold for a human? Under which conditions always hold?
+- Hosted CI advice (`none`, `suggested`, or `required`) and whether to generate `.github/workflows/vstack.yml`?
 - Which areas are high-risk (need blast radius), and which are candidates for L3 formal checks?
 - What counts as runtime proof where the real thing must not be driven (live systems, production
   data, a server only the owner may start)?
 - Where do specs and decisions live, if not `docs/specs/`?
 - Anything the playbooks must never do in this repo?
 
-## 3. Write the repo overlay
+For unattended setup, pass `--defaults` to `vstack onboard`; it accepts every recommended option
+and lists every default taken in the PR body.
 
-Use the repo overlay selected by vcore when refreshing, including the legacy fallback.
-For a new overlay, write to `.vstack/`.
+## 3. Write the repo policy, overlay, hooks and MCP wiring
+
+Use `vstack onboard --workspace <repo> --preset <light|standard|strict> --merge-policy <hold|auto> --hosted-ci <none|suggested|required> --state-root <external-state> --base-repository <protected-repo> --prove`
+to generate `.vstack/policy.json`, `.vstack/{feature-map,standards,merge}.md`, `.github/workflows/vstack.yml`,
+and project-scoped Claude Stop hook, Pi extension, `.mcp.json`, and pre-push hook wiring from the
+external pinned CLI installation. Use the repo overlay selected by vcore when refreshing, including
+the legacy fallback. For a new overlay, write to `.vstack/`.
 
 **`feature-map.md`** — with `.vstack/policy.json`, keep only runtime recipes, stand-ins and L3
 areas here; L0/L1 checks live in the policy. Without policy, map areas → paths → required layers →

@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { validatePolicy } from '../src/policy.mjs';
+import { discoverRepo } from '../src/onboard/discover.mjs';
+import { buildPolicy, defaultsFor, grillQuestions } from '../src/onboard/presets.mjs';
+
+const cli = fileURLToPath(new URL('../cli/vstack.mjs', import.meta.url));
+const sriFixture = `sha512-${'B'.repeat(86)}==`;
+
+function sampleRepoFixture(t, { withPython = false, withAuth = false } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'vstack-onboard-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const protectedRepo = join(root, 'protected');
+  const workspace = join(root, 'repo');
+  const stateRoot = join(root, 'external-state');
+  mkdirSync(protectedRepo);
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const configure = cwd => {
+    git(cwd, 'config', 'user.name', 'Fixture');
+    git(cwd, 'config', 'user.email', 'fixture@example.invalid');
+    git(cwd, 'config', 'core.autocrlf', 'false');
+    git(cwd, 'config', 'commit.gpgSign', 'false');
+  };
+  const commit = (cwd, msg) => { git(cwd, 'add', '.'); git(cwd, 'commit', '-qm', msg); return git(cwd, 'rev-parse', 'HEAD'); };
+
+  git(protectedRepo, 'init', '-qb', 'main');
+  configure(protectedRepo);
+  writeFileSync(join(protectedRepo, 'package.json'), JSON.stringify({
+    name: 'sample-app',
+    version: '1.0.0',
+    scripts: {
+      lint: 'node -e "process.exit(0)"',
+      test: 'node --test test/sample.test.mjs',
+    },
+  }, null, 2));
+  mkdirSync(join(protectedRepo, 'test'), { recursive: true });
+  writeFileSync(join(protectedRepo, 'test', 'sample.test.mjs'),
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('adds', () => assert.equal(2 + 2, 4));\n");
+  if (withPython) {
+    writeFileSync(join(protectedRepo, 'pyproject.toml'), '[tool.pytest.ini_options]\ntestpaths = ["pytests"]\n');
+    mkdirSync(join(protectedRepo, 'pytests'), { recursive: true });
+    writeFileSync(join(protectedRepo, 'pytests', 'test_sample.py'), 'def test_ok():\n    assert 1 + 1 == 2\n');
+  }
+  if (withAuth) {
+    mkdirSync(join(protectedRepo, 'src', 'auth'), { recursive: true });
+    writeFileSync(join(protectedRepo, 'src', 'auth', 'login.js'), 'export const ok = true;\n');
+  }
+  const base = commit(protectedRepo, 'base');
+
+  git(root, 'clone', '-q', protectedRepo, workspace);
+  configure(workspace);
+  writeFileSync(join(workspace, 'README.md'), '# Sample\n');
+  const candidate = commit(workspace, 'candidate');
+
+  return { root, protectedRepo, workspace, stateRoot, base, candidate, git };
+}
+
+test('OB-14 & OB-03: discovery detects Node + Python and puts the preset question first with a recommendation', t => {
+  const f = sampleRepoFixture(t, { withPython: true, withAuth: true });
+  const discovery = discoverRepo(f.workspace);
+  assert.deepEqual(discovery.languages, ['node', 'python']);
+  assert.ok(discovery.checks.some(c => c.id === 'npm.lint'));
+  assert.ok(discovery.checks.some(c => c.id === 'npm.test'));
+  assert.ok(discovery.checks.some(c => c.id === 'python.pytest'));
+  assert.ok(discovery.riskyAreas.some(a => a.id === 'auth'));
+
+  // Question 1 MUST offer light / standard / strict with a recommendation from discovery (OB-14).
+  const questions = grillQuestions(discovery);
+  assert.equal(questions[0].id, 'preset');
+  assert.deepEqual(questions[0].options.map(o => o.id).sort(), ['light', 'standard', 'strict']);
+  assert.equal(questions[0].recommended, 'standard');
+  assert.match(questions[0].options[0].label, /\(Recommended\)/);
+
+  // Built policy validates cleanly against schema v2.
+  const { answers } = defaultsFor(discovery);
+  const policy = buildPolicy(discovery, answers);
+  assert.deepEqual(validatePolicy(policy), []);
+  assert.ok(policy.rules.some(r => r.id === 'auth'));
+});
+
+test('OB-03, OB-04, OB-16: vstack onboard --defaults --prove validates policy, runs checks with logs, wires hooks/MCP/workflow, and lists defaults taken', t => {
+  const f = sampleRepoFixture(t, { withPython: false, withAuth: true });
+  const res = spawnSync(process.execPath, [
+    cli, 'onboard',
+    '--workspace', f.workspace,
+    '--defaults',
+    '--state-root', f.stateRoot,
+    '--base-repository', f.protectedRepo,
+    '--vstack-version', '0.3.0',
+    '--vstack-integrity', sriFixture,
+    '--prove',
+  ], { encoding: 'utf8' });
+  assert.equal(res.status, 0, `${res.stderr}\n${res.stdout}`);
+  const out = JSON.parse(res.stdout);
+  assert.equal(out.ok, true, JSON.stringify(out.proof?.reasons));
+  assert.equal(out.unattended, true);
+
+  // OB-04: PR body lists every default taken.
+  assert.ok(out.defaultsTaken.length >= 4);
+  for (const d of out.defaultsTaken) {
+    assert.ok(out.prBody.includes(`**${d.id}**`), `prBody missing default ${d.id}`);
+  }
+
+  // OB-03: .vstack/policy.json validates and every listed check ran once with saved logs outside workspace.
+  const writtenPolicy = JSON.parse(readFileSync(join(f.workspace, '.vstack', 'policy.json'), 'utf8'));
+  assert.deepEqual(validatePolicy(writtenPolicy), []);
+  assert.equal(out.proof.policyValid, true);
+  assert.deepEqual(out.proof.checkRuns.map(c => c.id), ['npm.lint', 'npm.test']);
+  for (const run of out.proof.checkRuns) {
+    assert.equal(run.status, 'PASS');
+    assert.ok(existsSync(run.logPath), `missing log ${run.logPath}`);
+  }
+
+  // OB-16 & wiring: Claude Stop hook, Pi extension, MCP server, pre-push hook, and workflow are installed.
+  assert.equal(out.proof.hooks.ok, true);
+  assert.equal(out.proof.hooks.claudeStop.blocked, true);
+  assert.equal(out.proof.hooks.piExtension.blocked, true);
+  assert.equal(out.proof.mcp.ok, true);
+  assert.deepEqual(out.proof.mcp.tools, ['plan', 'verify', 'gate', 'status', 'report']);
+
+  assert.equal(existsSync(join(f.workspace, '.vstack', 'feature-map.md')), true);
+  assert.equal(existsSync(join(f.workspace, '.vstack', 'standards.md')), true);
+  assert.equal(existsSync(join(f.workspace, '.vstack', 'merge.md')), true);
+  assert.equal(existsSync(join(f.workspace, '.claude', 'settings.json')), true);
+  assert.equal(existsSync(join(f.workspace, '.mcp.json')), true);
+  assert.equal(existsSync(join(f.workspace, '.pi', 'extensions', 'vstack-guard.mjs')), true);
+  assert.equal(existsSync(join(f.workspace, '.git', 'hooks', 'pre-push')), true);
+
+  const workflowYaml = readFileSync(join(f.workspace, '.github', 'workflows', 'vstack.yml'), 'utf8');
+  assert.doesNotMatch(workflowYaml, /^\s*pull_request(?:_target)?:/m);
+  assert.match(workflowYaml, /workflow_dispatch:/);
+  assert.match(workflowYaml, /release-gate:/);
+
+  // No engine copy placed inside the target repository.
+  assert.equal(existsSync(join(f.workspace, 'cli', 'vstack.mjs')), false);
+});
