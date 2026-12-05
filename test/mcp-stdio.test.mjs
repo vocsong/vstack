@@ -575,18 +575,12 @@ test('real stdio stalled-stdout shutdown observation (POSIX exit vs Windows drai
     child.stdin.write(frame({ method: 'notifications/initialized' }));
     child.stdout.pause();
     child.stdin.end(Array.from({ length: 2048 }, (_, i) => frame({ id: 1000 + i, method: 'tools/list' })).join(''));
-    await sleep(1500);
-    const serveResolved = stderr.includes('SERVE_RESOLVED');
     if (process.platform !== 'win32') {
-      if (serveResolved) {
-        assert.ok(await waitUntil(() => exited, 3000), `POSIX: serve resolved without process exit (stderr=${stderr})`);
-      } else {
-        // If kernel pipe backpressure kept stdin/serve open, draining must complete cleanly.
-        child.stdout.resume();
-        assert.ok(await waitUntil(() => exited, 10000), `POSIX: failed to exit after drain (stderr=${stderr})`);
-      }
+      assert.ok(await waitUntil(() => exited, 5000), `POSIX: stalled stdout kept process alive (stderr=${stderr})`);
+      assert.equal(exitInfo.code, 0);
     } else {
       // Windows control: draining stdout releases the pipe and exits cleanly.
+      await sleep(1000);
       child.stdout.resume();
       assert.ok(await waitUntil(() => exited, 10000), `Windows: failed to exit after drain (stderr=${stderr})`);
       assert.equal(exitInfo.code, 0);

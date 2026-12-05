@@ -20,3 +20,5 @@ try {
 } finally {
   for (const signal of signals) process.off(signal, stop);
 }
+// On POSIX, destroying process.stdout does not cancel queued kernel pipe writes; exit explicitly after cleanup.
+if (process.stdout.destroyed) process.exit(process.exitCode ?? 0);
