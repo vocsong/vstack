@@ -3,7 +3,7 @@ import { isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fail, HistoryError, requestJSON, rawLine, shape } from './records.mjs';
 import { record } from './store.mjs';
-import { pending, publish } from './github.mjs';
+import { inspect, pending, publish } from './github.mjs';
 import { learn, validBatch } from './learning.mjs';
 import { classify } from './loosening.mjs';
 
@@ -44,6 +44,10 @@ export async function dispatch(argv, bytes) {
         (input.taskSha256 !== undefined && (typeof input.taskSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(input.taskSha256))) ||
         (input.approvals !== undefined && (!Array.isArray(input.approvals) || input.approvals.length > 128))) fail('INVALID_INPUT');
     return classify(cwd, input);
+  }
+  if (operation === 'inspect') {
+    shape(input, ['approval']);
+    return inspect(cwd, input);
   }
   if (operation === 'operator-publish') {
     shape(input, ['context', 'approval']);

@@ -51,7 +51,7 @@ test('T6-01 first held completion freezes history; legacy and orphan controls', 
   assert.equal(readFileSync(join(legacy, 'runs.jsonl'), 'utf8'), bytes);
 });
 
-import { publicLine, publicRows } from '../src/history/records.mjs';
+import { publicLine, publicRows, rawLine } from '../src/history/records.mjs';
 test('T6-02 exact closed UTF-8 public bytes and redaction', t => {
   const { cwd } = fixture(t);
   start(cwd, 'PRIVATE-ID');
@@ -68,11 +68,11 @@ test('T6-02 exact closed UTF-8 public bytes and redaction', t => {
 });
 
 import { spawn, spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 const entry = fileURLToPath(new URL('../src/history/history.mjs', import.meta.url));
-function invoke(cwd, operation, input, extra = []) {
+function invoke(cwd, operation, input, extra = [], nodeArgs = []) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [entry, operation, '--workspace', cwd, ...extra]);
+    const child = spawn(process.execPath, [...nodeArgs, entry, operation, '--workspace', cwd, ...extra]);
     let stdout = '', stderr = '';
     child.stdout.on('data', chunk => { stdout += chunk; });
     child.stderr.on('data', chunk => { stderr += chunk; });
@@ -267,12 +267,88 @@ function fakeForge(context, root) {
       result = state.pr && head === 'example:'+state.pr.head.ref ? [state.pr] : [];
     } else if (args.at(-1).endsWith('/pulls/7')) result = state.pr;
     else if (args.at(-1).endsWith('/branches/main')) result = {protected:true,commit:{sha:get('rev-parse','refs/heads/main')}};
-    else if (args.at(-1) === 'repos/'+repo) result = { full_name:repo, default_branch:'main' };
+    else if (args.at(-1) === 'repos/'+repo) {
+      if (state.block) {
+        let first = false;
+        try { fs.writeFileSync(state.block, '', { flag:'wx' }); first = true; }
+        catch (error) { if (error.code !== 'EEXIST') throw error; }
+        if (first) while (!fs.existsSync(state.block+'.release')) await new Promise(r => setTimeout(r, 20));
+      }
+      result = { full_name:repo, default_branch:'main' };
+    }
     else process.exit(4);
     console.log(JSON.stringify(result));`);
   return { read, write };
 }
 const output = result => { assert.equal(result.code, 0, result.stderr); return JSON.parse(result.stdout); };
+
+test('F3 blocked prepare allows unrelated writers and cannot overwrite a concurrent retry', async t => {
+  const { cwd, root } = fixture(t);
+  onboard(cwd);
+  const context = destination(root, cwd);
+  const forge = fakeForge(context, root);
+  const block = join(root, 'forge-entered');
+  forge.write({ posts: 0, block });
+  start(cwd, 'first');
+  const first = finish(cwd, 'first');
+  const prepare = () => invoke(cwd, 'pending', { prepare: { context } });
+  const journal = join(cwd, '.vstack-state', 'history-v1.json');
+  const readJournal = () => JSON.parse(readFileSync(journal)).state;
+  // Simulate a dead process after persisting the intent and releasing the lock,
+  // before entering scratch. No child exists yet; the intent needs no lock theft.
+  const crash = join(root, 'interrupt-prepare.mjs');
+  writeFileSync(crash, `import fs from 'node:fs'; import {syncBuiltinESMExports} from 'node:module';
+    const remove = fs.rmdirSync;
+    fs.rmdirSync = (path, ...args) => {
+      remove(path, ...args);
+      if (typeof path === 'string' && path.endsWith('vstack-history.lock')) process.exit(79);
+    };
+    syncBuiltinESMExports();`);
+  assert.equal((await invoke(cwd, 'pending', { prepare: { context } }, [], ['--import', pathToFileURL(crash).href])).code, 79);
+  const intent = readJournal().deliveries[0];
+  assert.equal(intent.status, 'preparing');
+  const blocked = prepare();
+  try {
+    const deadline = Date.now() + 10_000;
+    while (!existsSync(block)) {
+      assert.ok(Date.now() < deadline, 'forge never entered the blocking read');
+      await new Promise(r => setTimeout(r, 20));
+    }
+    const started = await invoke(cwd, 'start', { event: row('unrelated', 'started') });
+    const finished = await invoke(cwd, 'finish', { phase: 'first', event: row('unrelated', 'done'), projection });
+    assert.equal(started.code, 0, started.stderr);
+    const second = output(finished);
+    assert.equal(second.count, 2);
+    const winner = output(await prepare());
+    assert.equal(winner.status, 'prepared');
+    assert.equal(winner.approval.delivery, intent.id);
+    assert.equal(forge.read().posts, 0);
+    writeFileSync(block + '.release', '');
+    assert.deepEqual(output(await blocked), winner);
+    assert.deepEqual(output(await prepare()), winner);
+    const snapshot = output(await invoke(cwd, 'pending', {}));
+    assert.equal(snapshot.count, 2);
+    assert.deepEqual(snapshot.deliveries, [winner]);
+    assert.deepEqual(readJournal().deliveries[0].rows, [first.public]);
+    const publishWinner = () => invoke(cwd, 'operator-publish', { context, approval: winner.approval }).then(output);
+    assert.equal((await publishWinner()).status, 'opened');
+    assert.equal((await publishWinner()).status, 'opened');
+    assert.equal(forge.read().posts, 1);
+    const clone = join(root, 'clone');
+    git(root, 'clone', context.remote, clone);
+    git(clone, 'fetch', 'origin', `refs/heads/${winner.approval.branch}`);
+    git(clone, 'merge', '--squash', 'FETCH_HEAD');
+    commit(clone, 'Land first summary');
+    git(clone, 'push', 'origin', 'HEAD:main');
+    assert.equal((await publishWinner()).status, 'landed');
+    assert.equal(output(await prepare()).status, 'prepared');
+    assert.deepEqual(readJournal().deliveries[1].rows, [second.public]);
+    assert.equal(forge.read().posts, 1);
+  } finally {
+    writeFileSync(block + '.release', '');
+    await blocked;
+  }
+});
 test('T6-06 exact entry delivery, absent-ref CAS, uncertain POST and squash readback', async t => {
   const a = fixture(t);
   const base = onboard(a.cwd);
@@ -290,6 +366,21 @@ test('T6-06 exact entry delivery, absent-ref CAS, uncertain POST and squash read
   const { approval } = prepared;
   const open = () => invoke(a.cwd, 'operator-publish', { context, approval }).then(output);
   assert.match((await invoke(a.cwd, 'operator-publish', { context, approval: { ...approval, candidate: base } })).stderr, /APPROVAL_STALE/);
+  assert.equal(forge.read().posts, 0);
+  // The real Git push takes effect, but the first process sees no receipt.
+  const dropPush = join(a.root, 'drop-push-receipt.mjs');
+  writeFileSync(dropPush, `import cp from 'node:child_process'; import {syncBuiltinESMExports} from 'node:module';
+    const spawn = cp.spawnSync;
+    cp.spawnSync = (file, args, options) => {
+      const result = spawn(file, args, options);
+      return args.includes('push') && args.includes('--porcelain') && result.status === 0 ?
+        {...result, status: 124, stdout: Buffer.alloc(0)} : result;
+    };
+    syncBuiltinESMExports();`);
+  const lost = output(await invoke(a.cwd, 'operator-publish', { context, approval }, [], ['--import', pathToFileURL(dropPush).href]));
+  assert.equal(lost.status, 'uncertain');
+  assert.equal(lost.code, 'REF_CREATE_UNCERTAIN');
+  assert.equal(git(a.root, '--git-dir', context.remote, 'rev-parse', `refs/heads/${approval.branch}`), approval.candidate);
   assert.equal(forge.read().posts, 0);
   assert.equal((await open()).status, 'uncertain');
   const opened = await open();
@@ -323,12 +414,30 @@ test('T6-06 exact entry delivery, absent-ref CAS, uncertain POST and squash read
   const racedForge = fakeForge(racedContext, b.root);
   racedForge.write({ posts: 0, race: true });
   start(b.cwd, 'race');
-  finish(b.cwd, 'race');
+  const { public: racedRow } = finish(b.cwd, 'race');
   const raced = output(await invoke(b.cwd, 'pending', { prepare: { context: racedContext } }));
   const retryRace = () => invoke(b.cwd, 'operator-publish', { context: racedContext, approval: raced.approval }).then(output);
-  assert.equal((await retryRace()).status, 'uncertain');
-  assert.equal(git(b.root, '--git-dir', racedContext.remote, 'rev-parse', `refs/heads/${raced.approval.branch}`), racedBase);
+  const rejected = await retryRace();
+  const ref = `refs/heads/${raced.approval.branch}`;
+  assert.equal(git(b.root, '--git-dir', racedContext.remote, 'rev-parse', ref), racedBase);
   assert.equal((await retryRace()).code, 'FOREIGN_REMOTE_REF');
+  const stateFile = join(b.cwd, '.vstack-state', 'history-v1.json');
+  const journal = JSON.parse(readFileSync(stateFile)).state;
+  const foreign = join(b.root, 'foreign');
+  git(b.root, 'clone', racedContext.remote, foreign);
+  writeFileSync(join(foreign, '.vstack', 'history.jsonl'), publicLine(racedRow));
+  git(foreign, 'add', '.vstack/history.jsonl');
+  const { delivery, candidate: racedCandidate } = raced.approval;
+  const { date } = journal.deliveries[0];
+  const sameCommit = execFileSync(racedContext.git, ['commit-tree', git(foreign, 'write-tree'), '-p', racedBase,
+    '--no-gpg-sign', '-m', 'Append redacted run summaries', '-m', `vstack delivery ${delivery}`], { cwd: foreign, encoding: 'utf8',
+    env: { ...process.env, GIT_AUTHOR_NAME: 'vstack', GIT_AUTHOR_EMAIL: 'vstack@users.noreply.github.com', GIT_AUTHOR_DATE: `${date} +0000`,
+      GIT_COMMITTER_NAME: 'vstack', GIT_COMMITTER_EMAIL: 'vstack@users.noreply.github.com', GIT_COMMITTER_DATE: `${date} +0000` } }).trim();
+  assert.equal(sameCommit, racedCandidate);
+  git(foreign, 'push', 'origin', `${sameCommit}:${ref}`);
+  assert.equal((await retryRace()).code, 'UNOWNED_REMOTE_REF');
+  assert.equal(rejected.code, 'REF_CREATE_REJECTED');
+  assert.equal(journal.deliveries[0].refRejected, true);
   assert.equal(racedForge.read().posts, 0);
 });
 
@@ -359,12 +468,12 @@ test('T6-07 committed changes, fallback shadowing and real policy-owner approval
   assert.equal(missing.approval, 'required');
   const prepared = await preparePlan({ cwd, ...options });
   const { patchId, policySha256, taskSha256 } = prepared.binding;
-  function sign(keyId, rule = 'default') {
+  function sign(keyId, rule = 'default', role = 'policy-owner', boundCandidate = candidate) {
     const key = join(root, `${keyId}.pem`);
     writeFileSync(key, keys.get(keyId).privateKey.export({ type: 'pkcs8', format: 'pem' }));
     return JSON.parse(execFileSync(process.execPath, [cli, 'attest', '--type', 'approval', '--key', key, '--key-id', keyId,
-      '--base', base, '--candidate', candidate, '--patch-id', patchId, '--policy-sha256', policySha256, '--task-sha256', taskSha256,
-      '--role', 'policy-owner', '--rule', rule], { cwd }));
+      '--base', base, '--candidate', boundCandidate, '--patch-id', patchId, '--policy-sha256', policySha256, '--task-sha256', taskSha256,
+      '--role', role, '--rule', rule], { cwd }));
   }
   const valid = sign('owner');
   const validFile = join(root, 'approval.json');
@@ -373,7 +482,8 @@ test('T6-07 committed changes, fallback shadowing and real policy-owner approval
     '--task', taskFile, '--task-sha256', taskSha256, '--attestations', validFile], { cwd });
   assert.ok(JSON.parse(gate.stdout).attestations.some(a => a.accepted && a.type === 'approval'));
   assert.notEqual(gate.status, 0);
-  for (const bad of [sign('runner'), sign('owner', 'shadow'), sign('builder'), { ...valid, signature: 'bad' },
+  for (const bad of [sign('runner'), sign('owner', 'shadow'), sign('builder'), sign('owner', 'default', 'reviewer'),
+    sign('owner', 'default', 'policy-owner', base), { ...valid, signature: 'bad' },
     { ...valid, payload: { ...valid.payload, binding: { ...valid.payload.binding, candidate: base } } }]) {
     assert.notEqual((await classify(cwd, { ...options, approvals: [bad] })).approval, 'accepted');
   }
@@ -389,9 +499,17 @@ test('T6-07 committed changes, fallback shadowing and real policy-owner approval
   added.checks[0].argv.push('different');
   const ambiguous = onboard(cwd, added);
   assert.equal((await classify(cwd, { base: tighter, candidate: ambiguous })).classification, 'unknown');
+  const noRule = structuredClone(p);
+  noRule.rules = [{ id: 'covered', paths: ['**'], level: 'V0', require: ['extra'] }];
+  const covered = onboard(cwd, noRule);
+  noRule.rules[0].require = [];
+  const weak = onboard(cwd, noRule);
+  const noApplicable = await classify(cwd, { ...options, base: covered, candidate: weak });
+  assert.equal(noApplicable.approval, 'required');
+  assert.ok(noApplicable.reasons.includes('NO_MATCHED_POLICY_OWNER_RULE'));
 });
 
-import { copyFileSync, existsSync } from 'node:fs';
+import { copyFileSync, existsSync, realpathSync, symlinkSync } from 'node:fs';
 import { dirname } from 'node:path';
 test('T6-08 copied offline package resolves its shipped entry, never the target decoy', t => {
   const { cwd, root } = fixture(t);
@@ -406,7 +524,9 @@ test('T6-08 copied offline package resolves its shipped entry, never the target 
     mkdirSync(dirname(to), { recursive: true });
     copyFileSync(join(source, path), to);
   }
-  const pinned = join(pkg, 'cli', 'vstack.mjs');
+  const alias = join(root, 'installed-alias');
+  symlinkSync(pkg, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const pinned = join(alias, 'cli', 'vstack.mjs');
   const text = readFileSync(join(pkg, 'skills', 'vcore', 'SKILL.md'), 'utf8');
   const script = text.match(/^node -e '([^']+)' -- "\$PINNED_CLI"$/m)[1];
   for (const dir of [cwd, join(cwd, 'node_modules', 'vstack')]) {
@@ -416,7 +536,7 @@ test('T6-08 copied offline package resolves its shipped entry, never the target 
   }
   const resolved = execFileSync(process.execPath, ['-e', script, '--', pinned], { cwd, encoding: 'utf8' }).trim();
   const history = join(pkg, 'src', 'history', 'history.mjs');
-  assert.equal(resolved, history);
+  assert.equal(realpathSync.native(resolved), realpathSync.native(history));
   const result = spawnSync(process.execPath, [resolved, 'pending', '--workspace', cwd], { cwd: root, input: '{"version":1}', encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).status, 'queued');
@@ -424,4 +544,155 @@ test('T6-08 copied offline package resolves its shipped entry, never the target 
   const missing = spawnSync(process.execPath, ['-e', script, '--', pinned], { cwd });
   assert.equal(missing.status, 2);
   assert.equal(missing.stdout.length, 0);
+});
+
+test('F1 committed gitlink and mode changes cannot be hidden by diff config', async t => {
+  const { cwd } = fixture(t);
+  onboard(cwd);
+  const commitIndex = () => {
+    git(cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'Index change');
+    return git(cwd, 'rev-parse', 'HEAD');
+  };
+  const update = (mode, object, path) => git(cwd, 'update-index', '--add', '--cacheinfo', `${mode},${object},${path}`);
+  update('160000', 'a'.repeat(40), 'test/vendor-checks');
+  writeFileSync(join(cwd, 'guard.test.mjs'), '// check\n');
+  git(cwd, 'add', 'guard.test.mjs');
+  const base = commitIndex();
+  update('160000', 'b'.repeat(40), 'test/vendor-checks');
+  const candidate = commitIndex();
+  const pins = { base, candidate };
+  const normal = await classify(cwd, pins);
+  assert.deepEqual(normal.reasons, ['VERIFICATION_EFFECT_NOT_PROVEN']);
+  assert.equal(normal.classification, 'unknown');
+  assert.equal(normal.humanHold, true);
+  assert.match(git(cwd, 'diff-tree', '-r', '--raw', base, candidate), /^:160000 160000 a{40} b{40} M\s+test\/vendor-checks$/);
+  git(cwd, 'config', 'diff.ignoreSubmodules', 'all');
+  assert.deepEqual(await classify(cwd, pins), normal);
+  git(cwd, 'config', 'core.fileMode', 'false');
+  update('100755', git(cwd, 'rev-parse', 'HEAD:guard.test.mjs'), 'guard.test.mjs');
+  assert.equal((await classify(cwd, { base: candidate, candidate: commitIndex() })).humanHold, true);
+});
+
+test('F2 trusted rule requires policy-owner approval even without eligible keys', async t => {
+  const { cwd, root } = fixture(t);
+  const taskFile = join(root, 'task.json'), bytes = JSON.stringify(task());
+  writeFileSync(taskFile, bytes);
+  const taskSha256 = digest(bytes);
+  const { publicKey } = generateKeyPairSync('ed25519');
+  for (const keys of [[], [{ id: 'runner', roles: ['runner'], publicKey: publicKey.export({ type: 'spki', format: 'pem' }) }]]) {
+    const p = policy();
+    p.keys = keys;
+    p.fallback.approvals = ['policy-owner'];
+    p.fallback.require = ['extra'];
+    const base = onboard(cwd, p);
+    p.fallback.require = [];
+    p.keys = [{ id: 'candidate-owner', roles: ['policy-owner'], publicKey: publicKey.export({ type: 'spki', format: 'pem' }) }];
+    const candidate = onboard(cwd, p);
+    const gate = spawnSync(process.execPath, [cli, 'gate', '--workspace', cwd, '--base', base, '--candidate', candidate,
+      '--task', taskFile, '--task-sha256', taskSha256], { cwd });
+    assert.equal(gate.status, 2);
+    assert.ok(JSON.parse(gate.stdout).reasons.some(r => r.code === 'APPROVAL_MISSING'));
+    const got = output(await invoke(cwd, 'classify', { base, candidate, taskFile, taskSha256 }));
+    assert.equal(got.classification, 'loosening');
+    assert.equal(got.humanHold, true);
+    assert.equal(got.approval, 'required');
+    for (const reason of ['REQUIRED_CHECK_REMOVED', 'SIGNING_AUTHORITY_CHANGED', 'POLICY_OWNER_SIGNER_UNAVAILABLE', 'POLICY_OWNER_SIGNATURE_REQUIRED']) {
+      assert.ok(got.reasons.includes(reason), reason);
+    }
+  }
+});
+
+for (const kind of ['history', 'proposal']) test(`F4 ${kind} exact private inspection survives restart and gates publication`, async t => {
+  const { root, cwd } = fixture(t);
+  const base = onboard(cwd);
+  const context = destination(root, cwd);
+  const forge = fakeForge(context, root);
+  const ref = () => git(cwd, 'for-each-ref', '--format=%(refname):%(objectname)');
+  writeFileSync(join(cwd, 'feature'), 'PRIVATE-FEATURE-BYTES');
+  const head = commit(cwd, 'Feature');
+  const index = git(cwd, 'write-tree'), refs = ref();
+  const remoteRefs = git(root, '--git-dir', context.remote, 'show-ref');
+  const prepare = { context };
+  let expected, path;
+  if (kind === 'history') {
+    start(cwd, 'PRIVATE-RUN');
+    const { public: row } = finish(cwd, 'PRIVATE-RUN');
+    expected = `{"version":1,"run":"${row.run}","playbook":"vbugfix","size":"small","outcome":"done","gates":[],"verdicts":[],"acceptance":null}\n`;
+    path = '.vstack/history.jsonl';
+  } else {
+    const taskFile = join(root, 'task.json'), bytes = JSON.stringify(task());
+    writeFileSync(taskFile, bytes);
+    const observation = { kind: 'missing-required-check', rule: 'default', check: 'extra', base, candidate: head, taskFile, taskSha256: digest(bytes) };
+    for (let i = 0; i < 10; i++) {
+      const run = `PRIVATE-RUN-${i}`;
+      start(cwd, run);
+      const input = { phase: 'first', event: row(run, 'done'), projection: { ...projection, verdicts: [{layer: 'L1', verdict: 'INCONCLUSIVE'}] }, observation };
+      if (i < 9) record(cwd, input);
+      else assert.equal(output(await invoke(cwd, 'finish', input)).learning[0].status, 'proposal-ready');
+    }
+    prepare.batch = 1;
+    const proposed = policy();
+    proposed.fallback.require = ['extra'];
+    expected = JSON.stringify(proposed, null, 2) + '\n';
+    path = '.vstack/policy.json';
+  }
+  const prepared = output(await invoke(cwd, 'pending', { prepare }));
+  assert.equal(prepared.status, 'prepared');
+  assert.doesNotMatch(JSON.stringify(prepared), /PRIVATE-|diff --git/);
+  const { approval } = prepared;
+  const inspect = (binder = approval) => invoke(cwd, 'inspect', { approval: binder });
+  const inspected = output(await inspect());
+  assert.equal(inspected.status, 'inspectable');
+  assert.deepEqual(inspected.approval, approval);
+  assert.equal(inspected.path, path);
+  assert.equal(inspected.content, expected);
+  assert.equal(digest(inspected.content), approval.contentDigest);
+  assert.deepEqual(inspected.diff.match(/^diff --git .*$/gm), [`diff --git a/${path} b/${path}`]);
+  assert.doesNotMatch(JSON.stringify(inspected), /PRIVATE-|task\.json/);
+  const reader = join(root, 'reader'), patchFile = join(root, 'private.patch');
+  git(root, 'clone', context.remote, reader);
+  writeFileSync(patchFile, inspected.diff);
+  git(reader, 'apply', '--cached', patchFile);
+  const resultingTree = git(reader, 'write-tree');
+  assert.equal(git(reader, 'diff', '--name-only', base, resultingTree), path);
+  assert.equal(git(reader, 'show', `:${path}`), expected.trimEnd());
+  assert.deepEqual(output(await inspect()), inspected);
+  assert.match((await inspect({ ...approval, repository: 'example/other' })).stderr, /APPROVAL_STALE/);
+  const journal = join(cwd, '.vstack-state', 'history-v1.json');
+  const saved = readFileSync(journal);
+  const publish = () => invoke(cwd, 'operator-publish', { context, approval });
+  for (const tamper of [d => { delete d.artifact; }, d => { d.artifact.diff += 'different'; },
+    d => { d.artifact.content += 'different'; }, d => { d.path = '.vstack/wrong.json'; }]) {
+    const { state } = JSON.parse(saved);
+    tamper(state.deliveries[0]);
+    writeFileSync(journal, rawLine({ state, sha256: digest(rawLine(state)) }));
+    assert.match((await inspect()).stderr, /INSPECTION_ARTIFACT_INVALID/);
+    assert.match((await publish()).stderr, /INSPECTION_ARTIFACT_INVALID/);
+  }
+  writeFileSync(journal, saved);
+  assert.equal(forge.read().posts, 0);
+  assert.equal(git(root, '--git-dir', context.remote, 'show-ref'), remoteRefs);
+  assert.equal(git(cwd, 'rev-parse', 'HEAD'), head);
+  assert.equal(git(cwd, 'write-tree'), index);
+  assert.equal(ref(), refs);
+  if (kind === 'proposal') {
+    assert.equal(output(await publish()).status, 'uncertain');
+    assert.equal(output(await publish()).status, 'opened');
+    assert.equal(forge.read().posts, 1);
+    const clone = join(root, 'clone');
+    git(root, 'clone', context.remote, clone);
+    git(clone, 'fetch', 'origin', `refs/heads/${approval.branch}`);
+    assert.equal(git(clone, 'rev-parse', 'FETCH_HEAD'), approval.candidate);
+    assert.equal(git(clone, 'diff', '--name-only', base, approval.candidate), path);
+    git(clone, 'merge', '--squash', approval.candidate);
+    const squash = commit(clone, 'Squash proposal');
+    git(clone, 'push', 'origin', 'HEAD:main');
+    assert.notEqual(output(await publish()).status, 'landed');
+    const state = forge.read();
+    Object.assign(state.pr, { state: 'closed', merged: true, merge_commit_sha: squash });
+    forge.write(state);
+    assert.equal(output(await publish()).status, 'landed');
+    assert.equal(forge.read().posts, 1);
+    assert.doesNotMatch(state.pr.body, /PRIVATE-|diff --git/);
+  }
 });

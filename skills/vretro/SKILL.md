@@ -69,8 +69,9 @@ or hold status. Do not open an empty or unsubstantiated proposal.
 
 For an automatic additive-check proposal, run `pending` with explicit `prepare.context` and
 `prepare.batch` when a trusted destination is available. It revalidates and prepares a separate
-candidate without publishing. Under ordinary project publication authority, obtain exact approval
-and invoke `operator-publish` in this turn; missing authority preserves the actual proposal and
+candidate without publishing. Use the standalone `inspect` operation with the exact returned
+binder to read the prepared diff and replacement content privately before seeking approval.
+Under ordinary project publication authority, obtain exact approval and invoke `operator-publish` in this turn; missing authority preserves the actual proposal and
 its hold. The publisher may open a PR but never merges it. Candidate policy is proposal data, not
 verification authority. Keep private run evidence out of PR text. For other approved work:
 - bundled skill changes → `notes/<skill>.md` (additive) or `overrides/<skill>.md` in the personal or

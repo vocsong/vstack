@@ -13,8 +13,9 @@ const without = (obj, keys) => Object.fromEntries(Object.entries(obj).filter(([k
 const matched = (rule, path) => rule.paths?.some(glob => matchGlob(path, glob));
 const regular = entry => entry?.type === 'blob' && ['100644', '100755'].includes(entry.mode);
 function changeList(cwd, base, candidate) {
-  const raw = git(cwd, 'diff', '--raw', '--no-abbrev', '--no-renames', '-z', base, candidate, '--');
-  const items = new TextDecoder('utf-8', { fatal: true }).decode(raw).split('\0');
+  const raw = git(cwd, 'diff-tree', '-r', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=none',
+    '--no-ext-diff', '--no-textconv', '-z', base, candidate, '--');
+  const items = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw).split('\0');
   const changes = [];
   for (let i = 0; i < items.length - 1; i += 2) {
     const meta = items[i].match(/^:([0-7]{6}) ([0-7]{6}) [a-f0-9]+ [a-f0-9]+ ([AMDT])$/);
@@ -85,9 +86,12 @@ function inspectOther(cwd, base, candidate, entry, add) {
   if (verification || rules || workflow || /(?:^|\/)(?:package\.json|Makefile|pyproject\.toml)$/i.test(path)) {
     add('unknown', workflow ? 'WORKFLOW_EFFECT_NOT_PROVEN' : rules ? 'OVERLAY_EFFECT_NOT_PROVEN' : 'VERIFICATION_EFFECT_NOT_PROVEN');
     if (after === '100644' || after === '100755') {
-      const patch = git(cwd, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--unified=0', base, candidate, '--', `:(literal)${path}`).toString();
-      const added = patch.split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++')).join('\n');
-      const removed = patch.split('\n').filter(line => line.startsWith('-') && !line.startsWith('---')).join('\n');
+      const patch = git(cwd, 'diff-tree', '-r', '-p', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color', '--text',
+        '--ignore-submodules=none', '--submodule=short', '--unified=0', base, candidate, '--', `:(literal)${path}`).toString();
+      const lines = patch.split('\n');
+      const hunk = lines.findIndex(line => line.startsWith('@@ '));
+      const added = hunk < 0 ? '' : lines.slice(hunk).filter(line => line.startsWith('+')).join('\n');
+      const removed = hunk < 0 ? '' : lines.slice(hunk).filter(line => line.startsWith('-')).join('\n');
       if (/\.(?:skip|only|todo)\s*\(|@(?:pytest\.mark\.skip|unittest\.skip)\b|continue-on-error\s*:\s*true|\bif\s*:\s*(?:false|\$\{\{\s*false\s*\}\})|\|\|\s*true|--passWithNoTests/i.test(added) ||
           (workflow && /^-\s*(?:-\s*uses:|(?:-\s*)?run:)/m.test(removed)) ||
           (rules && /^-\s*-.*\b(?:always hold|(?:must|required|never)\b.*(?:review|hold|proof|gate))/im.test(removed))) add('loosen', 'VERIFICATION_SUPPRESSED');
@@ -99,7 +103,7 @@ function inspectOther(cwd, base, candidate, entry, add) {
 export async function classify(cwd, { base, candidate, taskFile, taskSha256, approvals = [] }) {
   const codes = new Set(), kinds = new Set();
   const add = (kind, code) => { kinds.add(kind); codes.add(code); };
-  let trusted;
+  let trusted, paths;
   withGitRun(() => {
     try {
       assertCommit(base); assertCommit(candidate);
@@ -110,6 +114,7 @@ export async function classify(cwd, { base, candidate, taskFile, taskSha256, app
         if (roots.some(path => path.toLowerCase() === '.vstack')) add('unknown', 'PROTECTED_POLICY_UNINSPECTABLE');
       }
       const changes = changeList(cwd, base, candidate);
+      paths = changes.map(entry => entry.path);
       for (const entry of changes) {
         try {
           if (entry.path !== repoPolicyPath) { inspectOther(cwd, base, candidate, entry, add); continue; }
@@ -118,8 +123,8 @@ export async function classify(cwd, { base, candidate, taskFile, taskSha256, app
             add('unknown', 'POLICY_TRANSITION_UNPROVEN'); continue;
           }
           const { policy } = loadPolicy({ cwd, base: candidate });
-          const paths = git(cwd, 'ls-tree', '-r', '-z', '--name-only', candidate).toString().split('\0').filter(Boolean);
-          comparePolicy(trusted, policy, paths, add);
+          const treePaths = git(cwd, 'ls-tree', '-r', '-z', '--name-only', candidate).toString().split('\0').filter(Boolean);
+          comparePolicy(trusted, policy, treePaths, add);
         } catch { add('unknown', 'CHANGE_UNINSPECTABLE'); }
       }
     } catch { add('unknown', 'DIFF_UNINSPECTABLE'); }
@@ -127,8 +132,15 @@ export async function classify(cwd, { base, candidate, taskFile, taskSha256, app
   const classification = kinds.has('loosen') ? 'loosening' : kinds.has('unknown') ? 'unknown' : kinds.has('tighten') ? 'tightening' : 'unchanged';
   const humanHold = classification === 'loosening' || classification === 'unknown';
   let approval = 'not-required';
-  if (humanHold && trusted?.keys?.some(key => key.roles.some(role => human.has(role)))) {
+  // Like the planner, use fallback only for paths no trusted rule covers. This
+  // applicability check does not depend on a task pin or a usable signer.
+  const ownerRules = trusted && [...trusted.rules, trusted.fallback].filter(rule => rule.approvals?.includes('policy-owner') &&
+    (!paths || paths.some(path => rule === trusted.fallback ? !trusted.rules.some(r => matched(r, path)) : matched(rule, path))));
+  if (humanHold && (ownerRules?.length || trusted?.keys?.some(key => key.roles.some(role => human.has(role))))) {
     approval = 'required';
+    if (ownerRules.length && !trusted.keys?.some(key => key.roles.includes('policy-owner'))) codes.add('POLICY_OWNER_SIGNER_UNAVAILABLE');
+    if (ownerRules.length) codes.add('POLICY_OWNER_SIGNATURE_REQUIRED');
+    else if (paths) codes.add('NO_MATCHED_POLICY_OWNER_RULE');
     try {
       const prepared = await preparePlan({ cwd, base, candidate, taskFile, taskSha256 });
       if (!prepared.plan || prepared.reasons.length || prepared.plan.errors.length || prepared.plan.violations.length ||
@@ -138,8 +150,11 @@ export async function classify(cwd, { base, candidate, taskFile, taskSha256, app
         const { accepted, reasons } = verifyAttestations(approvals, { policy: prepared.policyInput.policy, task: prepared.taskInput.task,
           binding: prepared.binding, plan: prepared.plan });
         if (reasons.length) codes.add('APPROVAL_REJECTED');
-        if (required.length && required.every(rule => accepted.some(a => a.type === 'approval' && a.payload.role === 'policy-owner' && a.payload.rule === rule.id))) approval = 'accepted';
-        else codes.add(required.length ? 'POLICY_OWNER_SIGNATURE_REQUIRED' : 'NO_MATCHED_POLICY_OWNER_RULE');
+        if (!paths || !same(required.map(rule => rule.id).sort(), ownerRules.map(rule => rule.id).sort())) codes.add('APPROVAL_BINDING_UNAVAILABLE');
+        else if (required.length && required.every(rule => accepted.some(a => a.type === 'approval' && a.payload.role === 'policy-owner' && a.payload.rule === rule.id))) {
+          approval = 'accepted';
+          codes.delete('POLICY_OWNER_SIGNATURE_REQUIRED');
+        }
       }
     } catch { codes.add('APPROVAL_BINDING_UNAVAILABLE'); }
   } else if (humanHold && !trusted && codes.has('PROTECTED_POLICY_UNINSPECTABLE')) approval = 'unavailable';

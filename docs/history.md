@@ -48,19 +48,27 @@ Each request includes `version: 1` and the fields below:
   may act as the forge executable. Preparation can read Git/forge metadata but makes no remote
   writes. The protected default and its commit must agree. No candidate/external policy counts
   as onboarding, and no `.vstack/` placeholder is introduced on the feature head or protected ref.
+- `inspect`: supply `{"version":1,"approval":<exact approval object from prepare>}` on stdin.
+  This read-only operation works after restart, without Git/forge network calls. Its **private**
+  stdout contains the binder, path, actual one-file Git diff and complete replacement content
+  captured from the exact prepared commit. Read it locally before deciding whether to approve.
+  Do not upload its output, include it in PR text or capture it in shared logs. This is not a
+  checkout: the temporary commit object store is deleted; use `inspect`, not `classify` on the
+  feature checkout, to view this prepared diff.
 - `operator-publish`: `context` and the exact `approval` object returned by preparation. The
-  operator must inspect the exact prepared candidate and affirm opening it before submitting
-  that object. This is not a signature or standing approval. The binder includes delivery ID,
+  operator must use `inspect` on that binder and affirm opening it before submitting it. This is not a signature or standing approval. The binder includes delivery ID,
   repository, remote, protected branch, new branch, base, candidate, and full content digest.
   The publisher does not merge, delete refs, modify settings or handle credentials. It persists
   fenced ref and PR intent before each write, creates only the approved absent ref with an empty
   lease expectation for that ref, and uses explicit same-repository PR creation. It checks all
-  PR states. An opened PR isn't landed. History landing is proved by exact rows on the protected
+  PR states. A definite rejected creation stays held; a later equal ref is not proof of
+  ownership. A genuinely unknown response requires reconciliation. An opened PR isn't landed. History landing is proved by exact rows on the protected
   base, including after squash; proposals also need matching merged PR evidence and exact content.
 - `classify`: `base`, `candidate`, optional `taskFile`, `taskSha256`, and `approvals` (engine
   attestation envelopes supplied by the operator). Diff inspection never runs candidate checks.
   Unknown effects hold as well as demonstrated loosening. When applicable, signed approval must
-  match a trusted rule and the engine's five binding values. Acceptance of a signature, fresh
+  match a trusted rule and the engine's five binding values. A matched policy-owner requirement
+  remains required even with no configured keys or only runner keys. Acceptance of a signature, fresh
   check proof, gate PASS, review, CI, and the human's act of merging are separate requirements.
 
 ## What is public
@@ -93,6 +101,24 @@ projection of the journal itself, not a second independently advanced counter. R
 checks the prefix digest and recorded byte offset, and accepts only a complete append or an
 exact prefix of its own append. It never truncates, skips or guesses. Journal and raw files are
 bounded; do not compact or retire them without a separate migration procedure.
+
+Preparation records one replayable `preparing` intent for history (or per proposal batch),
+including the destination, stable delivery identity and the snapshot boundary, before releasing
+the writer lock for Git/forge reads. Retry with the same context after interruption. Concurrent
+retries can repeat reads in separate scratch repos but only the matching intent can be finalized.
+New completions do not change that snapshot; they remain queued for a later delivery. A crash
+inside the local writer lock still requires the recovery steps below. Manual and scheduled
+windows can still make separate deliveries for identical proposals; cadence is independent.
+
+Inspection data lives inside the bounded private journal, alongside the delivery, including after
+landing. It is committed atomically with the binder, checked against content and binder-bound
+checksums, and compared to the rebuilt exact candidate before any new remote write. Missing,
+changed or mismatched data holds; a delivery prepared without the artifact is not implicitly
+migrated or reconstructed. Preserve the journal for investigation/recovery. Scratch Git repos
+are removed on normal return; after interruption remove only identified scratch repos once all
+their processes are stopped. Do not prune the journal by hand. These checks detect corruption or
+mismatches, not an attacker who can coherently rewrite local state. Use OS access controls for
+private state (not a Windows ACL guarantee).
 
 If a process dies while holding the lock, **do not steal it by age or PID**. An operator must
 prove all writer and descendant processes on this checkout are stopped, exclude other invocations
