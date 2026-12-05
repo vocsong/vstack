@@ -5,7 +5,7 @@ const sriPattern = /^sha512-[A-Za-z0-9+/]{86}==$/;
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/;
 const secretPattern = /^[A-Z][A-Z0-9_]{0,63}$/;
 const runnerPattern = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-const nodePattern = /^(?:22|24|[2-9]\d)(?:\.\d+\.\d+)?$/;
+const nodePattern = /^(?:2[2-9]|[3-9]\d)(?:\.\d+\.\d+)?$/;
 
 function assertValid(ok, message) {
   if (!ok) throw new Error(message);
@@ -14,7 +14,7 @@ function assertValid(ok, message) {
 /**
  * Render a deterministic GitHub Actions workflow for an onboarded project.
  * No automatic pull_request trigger; on-demand fast/full dispatch, post-merge full tier
- * with red-issue reporting, and a release-tag gate using a pinned external CLI install.
+ * with redacted red-issue reporting, and a release-tag gate using a pinned external CLI install.
  */
 export function renderProjectWorkflow({
   defaultBranch = 'main',
@@ -36,13 +36,20 @@ export function renderProjectWorkflow({
   assertValid(typeof runnerKeyId === 'string' && idPattern.test(runnerKeyId), 'invalid runnerKeyId');
 
   const installBlock = [
-    '      - name: Install pinned vstack CLI outside workspace',
+    '      - name: Install pinned vstack CLI and materialize external task pin',
     '        env:',
     `          VSTACK_VERSION: '${vstackVersion}'`,
     `          VSTACK_INTEGRITY: '${vstackIntegrity}'`,
+    '          VSTACK_TASK_JSON: ${{ vars.VSTACK_TASK_JSON }}',
+    '          VSTACK_TASK_SHA256: ${{ vars.VSTACK_TASK_SHA256 }}',
     '        run: |',
     '          set -euo pipefail',
+    '          if [ -z "$VSTACK_TASK_JSON" ] || [ -z "$VSTACK_TASK_SHA256" ]; then',
+    '            echo "VSTACK_TASK_JSON and VSTACK_TASK_SHA256 repository variables are required" >&2',
+    '            exit 2',
+    '          fi',
     '          TOOL_DIR="$(mktemp -d)"',
+    '          printf \'%s\' "$VSTACK_TASK_JSON" > "${TOOL_DIR}/task.json"',
     '          cd "$TOOL_DIR"',
     '          npm pack "vstack@${VSTACK_VERSION}" --ignore-scripts',
     '          TGZ="${TOOL_DIR}/vstack-${VSTACK_VERSION}.tgz"',
@@ -53,8 +60,10 @@ export function renderProjectWorkflow({
     '          fi',
     '          mkdir -p "${TOOL_DIR}/prefix"',
     '          npm install --prefix "${TOOL_DIR}/prefix" --offline --ignore-scripts "$TGZ"',
-    '          echo "VSTACK_BIN=${TOOL_DIR}/prefix/node_modules/vstack/cli/vstack.mjs" >> "$GITHUB_ENV"',
-    '          echo "VSTACK_PKG=${TOOL_DIR}/prefix/node_modules/vstack" >> "$GITHUB_ENV"',
+    '          echo "VSTACK_TOOL_DIR=${TOOL_DIR}" >> "$GITHUB_ENV"',
+    '          echo "VSTACK_WORKFLOW_RUN=${TOOL_DIR}/prefix/node_modules/vstack/src/workflow/run.mjs" >> "$GITHUB_ENV"',
+    '          echo "VSTACK_TASK=${TOOL_DIR}/task.json" >> "$GITHUB_ENV"',
+    '          echo "VSTACK_TASK_SHA256=${VSTACK_TASK_SHA256}" >> "$GITHUB_ENV"',
   ].join('\n');
 
   return [
@@ -107,16 +116,15 @@ export function renderProjectWorkflow({
     '          set -euo pipefail',
     '          git checkout --detach "$CANDIDATE"',
     '          BASE="$(git merge-base "origin/${DEFAULT_BRANCH}" "$CANDIDATE")"',
-    '          if [ "$TIER" = "fast" ]; then',
-    '            BASE="$BASE" node -e "const {pathToFileURL}=require(\'node:url\'),{join}=require(\'node:path\');import(pathToFileURL(join(process.env.VSTACK_PKG,\'src/workflow/controller.mjs\')).href).then(async m=>{const r=await m.runFastTier({cwd:process.cwd(),base:process.env.BASE,candidate:process.env.CANDIDATE,taskFile:process.env.VSTACK_TASK,taskSha256:process.env.VSTACK_TASK_SHA256});console.log(JSON.stringify(r,null,2));process.exit(r.ok?0:1);})"',
-    '          else',
-    '            node "$VSTACK_BIN" verify --workspace "$PWD" --base "$BASE" --candidate "$CANDIDATE" --task "$VSTACK_TASK" --task-sha256 "$VSTACK_TASK_SHA256"',
-    '          fi',
+    '          node "$VSTACK_WORKFLOW_RUN" --event workflow_dispatch --workspace "$PWD" --tier "$TIER" --base "$BASE" --candidate "$CANDIDATE" --task "$VSTACK_TASK" --task-sha256 "$VSTACK_TASK_SHA256"',
     '',
     '  post-merge:',
     `    if: github.event_name == 'push' && github.ref == 'refs/heads/${defaultBranch}'`,
     `    runs-on: ${runnerOs}`,
     '    timeout-minutes: 30',
+    '    outputs:',
+    '      issue_title: ${{ steps.verify.outputs.issue_title }}',
+    '      issue_body: ${{ steps.verify.outputs.issue_body }}',
     '    steps:',
     '      - uses: actions/checkout@v4',
     '        with:',
@@ -126,13 +134,25 @@ export function renderProjectWorkflow({
     '        with:',
     `          node-version: '${nodeVersion}'`,
     installBlock,
-    '      - name: Run post-merge full verification',
+    '      - id: verify',
+    '        name: Run post-merge full verification',
     '        env:',
+    '          REPO: ${{ github.repository }}',
+    `          BRANCH: '${defaultBranch}'`,
     '          BEFORE_SHA: ${{ github.event.before }}',
     '          AFTER_SHA: ${{ github.sha }}',
+    '          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}',
     '        run: |',
     '          set -euo pipefail',
-    '          node "$VSTACK_BIN" verify --workspace "$PWD" --base "$BEFORE_SHA" --candidate "$AFTER_SHA" --task "$VSTACK_TASK" --task-sha256 "$VSTACK_TASK_SHA256"',
+    '          ISSUE_FILE="${VSTACK_TOOL_DIR}/issue.json"',
+    '          set +e',
+    '          node "$VSTACK_WORKFLOW_RUN" --event push --workspace "$PWD" --branch "$BRANCH" --before "$BEFORE_SHA" --after "$AFTER_SHA" --task "$VSTACK_TASK" --task-sha256 "$VSTACK_TASK_SHA256" --repository "$REPO" --run-url "$RUN_URL" --issue-out "$ISSUE_FILE"',
+    '          STATUS=$?',
+    '          set -e',
+    '          if [ "$STATUS" -ne 0 ] && [ -f "$ISSUE_FILE" ]; then',
+    '            node -e "const fs=require(\'node:fs\'),i=JSON.parse(fs.readFileSync(process.argv[1],\'utf8\'));fs.appendFileSync(process.env.GITHUB_OUTPUT,\`issue_title<<EOF\\n\${i.title}\\nEOF\\nissue_body<<EOF\\n\${i.body}\\nEOF\\n\`);" "$ISSUE_FILE"',
+    '          fi',
+    '          exit "$STATUS"',
     '',
     '  post-merge-red-issue:',
     '    needs: [post-merge]',
@@ -150,9 +170,13 @@ export function renderProjectWorkflow({
     '          BEFORE_SHA: ${{ github.event.before }}',
     '          AFTER_SHA: ${{ github.sha }}',
     '          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}',
+    '          ISSUE_TITLE: ${{ needs.post-merge.outputs.issue_title }}',
+    '          ISSUE_BODY: ${{ needs.post-merge.outputs.issue_body }}',
     '        run: |',
     '          set -euo pipefail',
-    '          gh issue create --repo "$REPO" --title "Post-merge verification failed on ${BRANCH} (${AFTER_SHA:0:12})" --body "Post-merge verification failed on ${BRANCH} (${BEFORE_SHA:0:12}..${AFTER_SHA:0:12}). See ${RUN_URL}" --label "verification"',
+    '          TITLE="${ISSUE_TITLE:-Post-merge verification failed on ${BRANCH} (${AFTER_SHA:0:12})}"',
+    '          BODY="${ISSUE_BODY:-Post-merge verification failed on ${BRANCH} (${BEFORE_SHA:0:12}..${AFTER_SHA:0:12}). See ${RUN_URL}}"',
+    '          gh issue create --repo "$REPO" --title "$TITLE" --body "$BODY"',
     '',
     '  release-gate:',
     "    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')",
@@ -172,6 +196,7 @@ export function renderProjectWorkflow({
     '          RELEASE_TAG: ${{ github.ref_name }}',
     '          CANDIDATE: ${{ github.sha }}',
     '          RELEASE_ANCHOR: ${{ vars.VSTACK_RELEASE_ANCHOR }}',
+    '          ATTESTATIONS_JSON: ${{ vars.VSTACK_RELEASE_ATTESTATIONS }}',
     `          RUNNER_KEY_PEM: \${{ secrets.${runnerKeySecret} }}`,
     `          RUNNER_KEY_ID: '${runnerKeyId}'`,
     '        run: |',
@@ -181,10 +206,12 @@ export function renderProjectWorkflow({
     '          KEY_FILE="${KEY_DIR}/runner.pem"',
     '          umask 077',
     '          printf \'%s\\n\' "$RUNNER_KEY_PEM" > "$KEY_FILE"',
-    '          if [ -n "${VSTACK_ATTESTATIONS:-}" ]; then',
-    '            node "$VSTACK_BIN" verify --workspace "$PWD" --base "$RELEASE_ANCHOR" --candidate "$CANDIDATE" --task "$VSTACK_TASK" --task-sha256 "$VSTACK_TASK_SHA256" --attestations "$VSTACK_ATTESTATIONS" --runner-key "$KEY_FILE" --runner-key-id "$RUNNER_KEY_ID"',
+    '          if [ -n "$ATTESTATIONS_JSON" ]; then',
+    '            ATT_FILE="${KEY_DIR}/attestations.json"',
+    '            printf \'%s\' "$ATTESTATIONS_JSON" > "$ATT_FILE"',
+    '            node "$VSTACK_WORKFLOW_RUN" --event release --workspace "$PWD" --tag "$RELEASE_TAG" --release-anchor "$RELEASE_ANCHOR" --candidate "$CANDIDATE" --task "$VSTACK_TASK" --task-sha256 "$VSTACK_TASK_SHA256" --attestations "$ATT_FILE" --runner-key "$KEY_FILE" --runner-key-id "$RUNNER_KEY_ID"',
     '          else',
-    '            node "$VSTACK_BIN" verify --workspace "$PWD" --base "$RELEASE_ANCHOR" --candidate "$CANDIDATE" --task "$VSTACK_TASK" --task-sha256 "$VSTACK_TASK_SHA256" --runner-key "$KEY_FILE" --runner-key-id "$RUNNER_KEY_ID"',
+    '            node "$VSTACK_WORKFLOW_RUN" --event release --workspace "$PWD" --tag "$RELEASE_TAG" --release-anchor "$RELEASE_ANCHOR" --candidate "$CANDIDATE" --task "$VSTACK_TASK" --task-sha256 "$VSTACK_TASK_SHA256" --runner-key "$KEY_FILE" --runner-key-id "$RUNNER_KEY_ID"',
     '          fi',
     '',
   ].join('\n');

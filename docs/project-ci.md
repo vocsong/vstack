@@ -26,4 +26,6 @@ Onboarded projects run local verification independently of hosted CI by default.
 - `runFullTier(options)` — executes full verification, or fresh signed release verification when `release: true`.
 - `buildFailureIssue(options)` — builds a redacted post-merge red-build issue payload.
 
+`src/workflow/run.mjs` is the standalone CLI entry point invoked by every rendered workflow job (`on-demand`, `post-merge`, `release-gate`) so `resolveEvent`, `runFastTier`, `runFullTier`, and `buildFailureIssue` execute directly in CI. Required repository variables: `VSTACK_TASK_JSON`, `VSTACK_TASK_SHA256`, and (for release tags) `VSTACK_RELEASE_ANCHOR` plus optional `VSTACK_RELEASE_ATTESTATIONS`.
+
 `src/workflow/render.mjs` exports `renderProjectWorkflow(options)` to render the deterministic GitHub Actions YAML.

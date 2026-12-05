@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { signAttestation, verifyReport } from '../src/attest.mjs';
 import { sha256 } from '../src/policy.mjs';
 import { preparePlan } from '../src/verify.mjs';
 import { buildFailureIssue, resolveEvent, runFastTier, runFullTier, selectFastChecks } from '../src/workflow/controller.mjs';
 import { renderProjectWorkflow } from '../src/workflow/render.mjs';
 
+const runEntry = fileURLToPath(new URL('../src/workflow/run.mjs', import.meta.url));
 const sriFixture = `sha512-${'A'.repeat(86)}==`;
 
 function keyPair() {
@@ -226,15 +228,44 @@ test('OB-16: renderProjectWorkflow emits safe on-demand + post-merge + release w
   assert.match(yaml, /issues: write/);
   assert.match(yaml, /release-gate:/);
   assert.match(yaml, /--ignore-scripts/);
+  assert.match(yaml, /VSTACK_TASK_JSON: \$\{\{ vars\.VSTACK_TASK_JSON \}\}/);
+  assert.match(yaml, /VSTACK_TASK_SHA256: \$\{\{ vars\.VSTACK_TASK_SHA256 \}\}/);
+  assert.match(yaml, /VSTACK_WORKFLOW_RUN=/);
+  assert.doesNotMatch(yaml, /--label\s+"verification"/);
   assert.match(yaml, new RegExp(sriFixture.replace(/[+/=]/g, '\\$&')));
   // No raw ${{ github.event.* }} or ${{ inputs.* }} interpolation inside run blocks.
   for (const runBlock of yaml.matchAll(/run: \|\n((?:          .*\n)+)/g)) {
     assert.doesNotMatch(runBlock[1], /\$\{\{/);
   }
-  // Reject malformed inputs / injection attempts.
+  // Reject malformed inputs / injection attempts and Node < 22.
   assert.throws(() => renderProjectWorkflow({ vstackVersion: '0.3.0; rm -rf /', vstackIntegrity: sriFixture }));
   assert.throws(() => renderProjectWorkflow({ vstackVersion: '0.3.0', vstackIntegrity: 'sha256-invalid' }));
   assert.throws(() => renderProjectWorkflow({ vstackVersion: '0.3.0', vstackIntegrity: sriFixture, defaultBranch: 'main\n  pull_request:' }));
+  assert.throws(() => renderProjectWorkflow({ vstackVersion: '0.3.0', vstackIntegrity: sriFixture, nodeVersion: '20' }));
+  assert.throws(() => renderProjectWorkflow({ vstackVersion: '0.3.0', vstackIntegrity: sriFixture, nodeVersion: '21' }));
+});
+
+test('workflow CLI entry point exercises resolveEvent, release gate, and redacted red-build issue output', t => {
+  const f = repoFixture(t, { failLint: true });
+  const issueOut = join(f.root, 'issue.json');
+  const red = spawnSync(process.execPath, [
+    runEntry, '--event', 'push', '--workspace', f.workspace, '--branch', 'main',
+    '--before', f.base, '--after', f.candidate, '--task', f.taskFile, '--task-sha256', f.taskSha256,
+    '--repository', 'org/app', '--run-url', 'https://github.com/org/app/actions/runs/99', '--issue-out', issueOut,
+  ], { encoding: 'utf8' });
+  assert.equal(red.status, 1, red.stderr);
+  const issue = JSON.parse(readFileSync(issueOut, 'utf8'));
+  assert.match(issue.title, /FAIL on main/);
+  assert.match(issue.body, /static\.lint/);
+
+  // Equal release anchor fails closed with exit 2.
+  const badAnchor = spawnSync(process.execPath, [
+    runEntry, '--event', 'release', '--workspace', f.workspace, '--tag', 'v0.3.0',
+    '--release-anchor', f.candidate, '--candidate', f.candidate, '--task', f.taskFile, '--task-sha256', f.taskSha256,
+    '--runner-key', f.runnerKeyFile, '--runner-key-id', 'ci-release',
+  ], { encoding: 'utf8' });
+  assert.equal(badAnchor.status, 2);
+  assert.ok(JSON.parse(badAnchor.stdout).reasons.some(r => r.code === 'INVALID_RELEASE_ANCHOR'));
 });
 
 test('buildFailureIssue produces a bounded redacted summary without raw diagnostics or paths', () => {
