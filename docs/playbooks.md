@@ -91,5 +91,6 @@ Imported read-only from Vocs Code `origin/develop` at
 [MIT credits and attribution](../skills/vcore/CREDITS.md).
 
 Once the import merges, vstack is the source of truth. Vocs Code's `resources/skills/` copy is
-frozen except for changes ported from vstack until Vocs Code adopts vstack. Porting
-`pi-builder-wake.test.ts` is deferred to T4.
+frozen except for changes ported from vstack until Vocs Code adopts vstack. See also
+[onboarding](onboarding.md), [hooks](hooks.md), [MCP server](mcp.md), [learning loop](history.md),
+and [project CI & release gate](project-ci.md).

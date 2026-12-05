@@ -144,7 +144,7 @@ Ready first: T1. Then T1b and T2 in parallel; T1c after T1b; then T3, T4, T5, T6
 - [x] T1b Engine: starter profile and hosted-CI advice (vocsong/vstack PR 12)
 - [x] T1c Wire the playbooks to the engine (vocsong/vstack PR 13)
 - [x] T2 Packaging (vocsong/vstack PR 10)
-- [ ] T3 Onboarding
+- [x] T3 Onboarding (vocsong/vstack PR 18)
 - [x] T4 Hooks (vocsong/vstack PR 17)
 - [x] T5 MCP server (vocsong/vstack PR 14)
 - [x] T6 Learning loop (vocsong/vstack PR 15)

@@ -37,7 +37,7 @@ vstack plan --workspace "$WORKSPACE" --base "$BASE" --candidate "$HEAD_SHA"
 vstack verify --workspace "$WORKSPACE" --base "$BASE" --candidate "$HEAD_SHA"
 ```
 
-Starter plans and reports carry `profile: "starter"`, `advisory: true`, `policySource.mode: "starter"` and a `PROJECT_NOT_ONBOARDED` reason pointing to `vstack onboard` (onboarding is a later slice). Project results carry `profile: "project"` and `advisory: false`. Errors before the policy source is known (such as invalid CLI arguments or an unreadable default base tree) carry `profile: "unknown"` and `advisory: false`. Check the advisory flag before relying on the result for enforcement: `verify` and `gate` still return the real outcome and exit code. With no discovered checks, the plan is empty and exit 2 reports `STARTER_NO_CHECKS` (`BLOCKED` for `verify` and `gate`). `gate` does not execute discovered checks.
+Starter plans and reports carry `profile: "starter"`, `advisory: true`, `policySource.mode: "starter"` and a `PROJECT_NOT_ONBOARDED` reason pointing to `vstack onboard` (see the [onboarding guide](onboarding.md)). Project results carry `profile: "project"` and `advisory: false`. Errors before the policy source is known (such as invalid CLI arguments or an unreadable default base tree) carry `profile: "unknown"` and `advisory: false`. Check the advisory flag before relying on the result for enforcement: `verify` and `gate` still return the real outcome and exit code. With no discovered checks, the plan is empty and exit 2 reports `STARTER_NO_CHECKS` (`BLOCKED` for `verify` and `gate`). `gate` does not execute discovered checks.
 
 ## Plan and configure checks
 
