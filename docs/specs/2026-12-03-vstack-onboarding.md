@@ -26,9 +26,13 @@ the whole v* suite, project hooks and an MCP server; an onboarding grill writes 
    a ranked improvement PR (order: structure → automated check → test → docs/skill text).
    Tightening changes need normal review; anything that removes or weakens a check is a
    loosening change (see Defaults for how it's gated).
-6. **History:** raw history stays local and untracked (`.vstack-state/`); each run also commits one
-   redacted summary line to `.vstack/history.jsonl` (run id, playbook, size, outcome, gates and
-   answers, verdicts, acceptance — no transcripts, paths or secrets).
+6. **History:** raw history stays local and untracked (`.vstack-state/`). The first explicit end
+   (including `held`) freezes one typed redacted summary and counts once for cadence. Its opaque ID
+   and outcome describe first completion, not current PR status. Hold resolution updates only raw
+   local history; an unmatched start is not a completion. New summaries queue privately until
+   a valid regular project policy is merged on the protected base; only then can a separately
+   approved history PR append to `.vstack/history.jsonl`. No starter exemption, legacy backfill,
+   or live activation is implied.
 7. **CI-independent by default:** verification never depends on CI. The default only CI gate is
    **release**. Projects can add CI gates in their policy at install.
 8. **Keys:** no local keys by default. Local runs, agent reviews and evidence are unsigned records
@@ -110,7 +114,7 @@ Defaults (object to any):
 | OB-06 | Pi session, same | The extension blocks the same way on `agent_end` | T4 |
 | OB-07 | MCP client lists tools | Exactly plan, verify, gate, status, report; no policy, approval or signing tool | T5 |
 | OB-08 | Ten playbook runs with a repeated INCONCLUSIVE layer | A proposal PR ranks the fix; a loosening item is held for a human | T6 |
-| OB-09 | A run ends | One redacted line is appended to `.vstack/history.jsonl` with no paths or secrets | T6 |
+| OB-09 | A run first ends, including held | One typed redacted line queues locally. After protected-base policy onboarding and authorized history delivery it lands in `.vstack/history.jsonl`, with no paths or secrets. Hold resolution never changes that line. | T6 |
 | OB-10 | Release tag on the sample repo | The CI workflow re-runs checks fresh and signs the report with the CI key; V4 without human signatures is BLOCKED | T7 |
 | OB-11 | Vocs Code repo with `.vocs/playbooks/` only | vstack skills read it through the fallback, unchanged | T1 |
 | OB-12 | End to end on a fresh sample repo in Claude Code and in Pi | Install → onboard → a hooked session → release gate all pass | T8 (integrated acceptance) |
