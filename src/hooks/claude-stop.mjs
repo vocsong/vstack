@@ -33,7 +33,7 @@ export async function handleClaudeStop(payload, { configPath, readStatus, budget
   if (decision.action === 'block') {
     return { decision, output: { decision: 'block', reason: decision.reason } };
   }
-  if (decision.action === 'escalate') {
+  if (decision.action === 'escalate' || decision.outcome === 'incomplete') {
     return { decision, output: { systemMessage: decision.reason } };
   }
   return { decision, output: {} };
@@ -53,10 +53,10 @@ async function main() {
     const { output } = await handleClaudeStop(payload, { configPath, maxCorrections });
     process.stdout.write(`${JSON.stringify(output)}\n`);
   } catch {
+    // Exit 0 with systemMessage so Claude Code displays the explicit BLOCKED warning without looping endlessly.
     process.stdout.write(`${JSON.stringify({
       systemMessage: 'BLOCKED: vstack Stop hook failed closed (controller or input unavailable); completion is not verified.',
     })}\n`);
-    process.exitCode = 2;
   }
 }
 

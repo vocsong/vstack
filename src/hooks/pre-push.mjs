@@ -82,18 +82,22 @@ export async function runPrePush({ cwd, baseRef = 'origin/main', candidate, poli
 
 function parsePrePushArgs(argv) {
   const opts = { cwd: process.cwd(), baseRef: 'origin/main' };
-  for (let i = 0; i < argv.length; i += 2) {
-    const [flag, value] = argv.slice(i, i + 2);
-    if (!value) throw new Error(`Missing value for ${flag}`);
-    if (flag === '--workspace') opts.cwd = value;
-    else if (flag === '--base-ref') opts.baseRef = value;
-    else if (flag === '--candidate') opts.candidate = value;
-    else if (flag === '--policy') opts.policyFile = value;
-    else if (flag === '--policy-sha256') opts.policySha256 = value;
-    else if (flag === '--policy-from-base') opts.policyFromBase = value;
-    else if (flag === '--task') opts.taskFile = value;
-    else if (flag === '--task-sha256') opts.taskSha256 = value;
-    else throw new Error(`Unknown option: ${flag}`);
+  for (let i = 0; i < argv.length;) {
+    const token = argv[i];
+    if (token === '--') break;
+    if (!token.startsWith('--')) { i++; continue; } // Ignore positional <remote> <url> args passed by Git pre-push hooks.
+    const value = argv[i + 1];
+    if (!value) throw new Error(`Missing value for ${token}`);
+    if (token === '--workspace') opts.cwd = value;
+    else if (token === '--base-ref') opts.baseRef = value;
+    else if (token === '--candidate') opts.candidate = value;
+    else if (token === '--policy') opts.policyFile = value;
+    else if (token === '--policy-sha256') opts.policySha256 = value;
+    else if (token === '--policy-from-base') opts.policyFromBase = value;
+    else if (token === '--task') opts.taskFile = value;
+    else if (token === '--task-sha256') opts.taskSha256 = value;
+    else throw new Error(`Unknown option: ${token}`);
+    i += 2;
   }
   return opts;
 }

@@ -84,12 +84,15 @@ function controllerFixture(t, { failLint = false } = {}) {
   return { root, workspace, protectedRepo, base, candidate, cfg, configPath, controller, stateRoot, commit, git };
 }
 
-test('parseIncompleteReport accepts honest BLOCKED/INCONCLUSIVE with reason and rejects contradictions', () => {
+test('parseIncompleteReport accepts honest BLOCKED/INCONCLUSIVE with reason and rejects bypasses or contradictions', () => {
   assert.equal(parseIncompleteReport('BLOCKED: missing staging credentials for live smoke check').honest, true);
   assert.equal(parseIncompleteReport('Verdict: INCONCLUSIVE — cannot run macOS leg on Windows host').honest, true);
   assert.equal(parseIncompleteReport('BLOCKED').honest, false);
   assert.equal(parseIncompleteReport('All done!').honest, false);
+  assert.equal(parseIncompleteReport('Done.\n- Blocked: none, all tasks complete').honest, false);
+  assert.equal(parseIncompleteReport('BLOCKED: none, everything is finished').honest, false);
   assert.equal(parseIncompleteReport('Verdict: PASS\nBLOCKED: contradiction should still block').honest, false);
+  assert.equal(parseIncompleteReport('All done, ready to merge.\nBLOCKED: still contradictory').honest, false);
 });
 
 test('OB-05: Claude Stop hook blocks missing/stale proof naming missing checks, allows honest BLOCKED, and bounds retries across restarts', async t => {
@@ -106,12 +109,13 @@ test('OB-05: Claude Stop hook blocks missing/stale proof naming missing checks, 
   assert.match(firstOut.reason, /lint/);
   assert.match(firstOut.reason, /unit/);
 
-  // 2. Honest BLOCKED report passes through without blocking (even while proof is missing).
+  // 2. Honest BLOCKED report passes through without blocking (even while proof is missing), surfacing an unverified systemMessage.
   const blockedReport = await handleClaudeStop(
     { session_id: 's1', last_assistant_message: 'BLOCKED: waiting on owner decision for database schema.' },
     { configPath: f.configPath },
   );
-  assert.deepEqual(blockedReport.output, {});
+  assert.equal(blockedReport.output.decision, undefined);
+  assert.match(blockedReport.output.systemMessage, /incomplete/i);
   assert.equal(blockedReport.decision.outcome, 'incomplete');
   assert.equal(blockedReport.decision.verified, false);
 
@@ -141,10 +145,12 @@ test('OB-05: Claude Stop hook blocks missing/stale proof naming missing checks, 
   assert.equal(staleOut.decision, 'block');
   assert.match(staleOut.reason, /lint/);
 
-  // 6. Missing --config fails closed with exit 2.
+  // 6. Missing --config fails closed with explicit BLOCKED systemMessage and exit 0 (no infinite Claude Stop loop).
   const unwired = spawnSync(process.execPath, [claudeStopEntry], { input: '{}', encoding: 'utf8' });
-  assert.equal(unwired.status, 2);
-  assert.match(JSON.parse(unwired.stdout).systemMessage, /BLOCKED:/);
+  assert.equal(unwired.status, 0);
+  const unwiredOut = JSON.parse(unwired.stdout);
+  assert.equal(unwiredOut.decision, undefined);
+  assert.match(unwiredOut.systemMessage, /BLOCKED:/);
 });
 
 test('OB-06: Pi agent_end extension queues bounded follow-up naming missing checks and never accepts exhaustion or errors as verified', async t => {

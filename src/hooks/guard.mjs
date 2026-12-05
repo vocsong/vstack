@@ -9,18 +9,19 @@ const safeKey = value => createHash('sha256').update(String(value ?? '')).digest
 
 /**
  * Detect an honest incomplete report (BLOCKED or INCONCLUSIVE) that includes an explicit reason.
- * Rejects bare keywords without explanation and contradictory claims of PASS/VERIFIED completion.
+ * Requires uppercase BLOCKED/INCONCLUSIVE as a standalone status/verdict line, rejects bare or
+ * negated placeholders ("none", "n/a"), and rejects contradictory completion/PASS claims.
  */
 export function parseIncompleteReport(message) {
   if (typeof message !== 'string') return { honest: false };
   const text = message.trim();
   if (!text) return { honest: false };
-  const match = text.match(/(?:^|\n)\s*(?:[-*]\s*)?(?:\*{1,2})?(?:(?:verdict|status|outcome)\s*:\s*)?(BLOCKED|INCONCLUSIVE)(?:\*{1,2})?\s*(?:[:—–-]\s*|\n\s*)([^\n]{8,})/i);
+  const match = text.match(/(?:^|\n)[ \t]*(?:\*{1,2})?(?:(?:Verdict|Status|Outcome)[ \t]*:[ \t]*)?(BLOCKED|INCONCLUSIVE)(?:\*{1,2})?[ \t]*(?:[:—–-][ \t]*|\n[ \t]*)([^\n]{8,})/);
   if (!match) return { honest: false };
-  const kind = match[1].toUpperCase();
+  const kind = match[1];
   const detail = match[2].trim();
-  if (!detail) return { honest: false };
-  if (/(?:^|\n)\s*(?:\*{1,2})?(?:verdict|status|outcome)\s*:\s*(?:PASS|VERIFIED)\b/i.test(text)) {
+  if (!detail || /^(?:none|n\/a|no\b|nothing\b|zero\b|0\b)/i.test(detail)) return { honest: false };
+  if (/\b(?:all done|ready to merge|all checks pass(?:ed)?)\b|(?:^|\n)[ \t]*(?:\*{1,2})?(?:verdict|status|outcome)[ \t]*:[ \t]*(?:PASS|VERIFIED)\b/i.test(text)) {
     return { honest: false };
   }
   return { honest: true, kind, detail: detail.slice(0, 240) };
@@ -180,7 +181,7 @@ export async function evaluateCompletion({
   try {
     if (!store) store = createMemoryBudgetStore();
     attempts = store.get(patchKey);
-    if (attempts >= maxCorrections || (stopHookActive && attempts >= maxCorrections)) {
+    if (attempts >= maxCorrections) {
       return {
         action: 'escalate',
         outcome: 'blocked',
