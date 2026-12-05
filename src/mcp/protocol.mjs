@@ -26,7 +26,7 @@ const infoOK = v => object(v) && typeof v.name === 'string' && typeof v.version 
 
 /** @param {import('node:stream').Readable} input @param {import('node:stream').Writable} output */
 export function serve(input, output, controller, { version, signal } = {}) {
-  let phase = 'new', active, stopped = false, used = 0, overflow = false;
+  let phase = 'new', active, stopped = false, outputStalled = false, used = 0, overflow = false;
   const buffer = Buffer.alloc(frameLimit);
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   return new Promise(resolve => {
@@ -37,7 +37,7 @@ export function serve(input, output, controller, { version, signal } = {}) {
         input.destroy();
         active?.abort.abort();
       }
-      if (!active) resolve();
+      if (!active) resolve({ outputStalled });
     };
     function send(payload) {
       if (stopped) return;
@@ -47,7 +47,7 @@ export function serve(input, output, controller, { version, signal } = {}) {
         bytes = encode({ id: payload.id, error: { code: -32603, message: 'Response exceeds limit' } });
       }
       if (output.writableLength + Buffer.byteLength(bytes) > 2 * responseLimit) {
-        // Drop queued backpressured writes so POSIX stdio does not keep the process alive after stop.
+        outputStalled = true;
         output.destroy();
         return stop();
       }
