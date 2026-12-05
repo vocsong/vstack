@@ -6,10 +6,12 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { PassThrough } from 'node:stream';
 import { loadController } from '../src/mcp/controller.mjs';
+import { serve } from '../src/mcp/protocol.mjs';
 
 const entry = fileURLToPath(new URL('../src/mcp/stdio.mjs', import.meta.url));
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -332,6 +334,49 @@ test('stdio cancellation honors optional metadata without taking request identit
   assert.deepEqual(await c.exit, [0, null]);
 });
 
+test('pre-dispatch shutdown or cancellation invalidates same-context verify without running checks', async ctx => {
+  const f = fixtures(ctx), controller = loadController(f.config);
+  const { record, seal } = recordFiles(f);
+  const lock = join(f.cfg.stateRoot, hash(realpathSync.native(f.workspace)), 'verify.lock');
+  const frame = message => JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n';
+  const verify = () => controller.call('verify', f.candidate);
+  for (const trigger of ['notification', 'EOF', 'host abort', 'duplicate ID']) {
+    assert.equal((await verify()).ok, true);
+    assert.equal((await controller.status()).state, 'fresh');
+    const prior = readFileSync(record), calls = readFileSync(f.calls);
+    const input = new PassThrough(), output = new PassThrough(), abort = new AbortController();
+    let replies = '';
+    output.on('data', bytes => { replies += bytes; });
+    const done = serve(input, output, controller, { version: 'fixture', signal: abort.signal });
+    try {
+      input.write(frame({ id: 'init', method: 'initialize', params: {
+        protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'fixture', version: '1' },
+      } }) + frame({ method: 'notifications/initialized' }));
+      const request = frame({ id: 'verify', method: 'tools/call', params: { name: 'verify', arguments: { candidate: f.candidate } } });
+      // Both frames are consumed in one stack, before the deferred tool call.
+      if (trigger === 'notification') input.write(request + frame({ method: 'notifications/cancelled', params: { requestId: 'verify', _meta: {} } }));
+      if (trigger === 'duplicate ID') input.write(request + frame({ id: 'verify', method: 'ping' }));
+      if (trigger === 'host abort') { input.write(request); abort.abort(); }
+      if (trigger === 'EOF') {
+        // Close the fixture's readable side before the next microtask, independent of stream scheduling.
+        input.write(request);
+        input.emit('end');
+      }
+      await new Promise(setImmediate);
+      const status = await controller.status();
+      assert.equal(status.state, 'stale', trigger);
+      assert.ok(status.reasons.includes('VERIFY_PENDING'), trigger);
+      assert.equal(readFileSync(seal, 'utf8'), 'pending');
+      assert.equal(existsSync(lock), false);
+      assert.deepEqual(readFileSync(record), prior);
+      assert.deepEqual(readFileSync(f.calls), calls);
+      assert.deepEqual(replies.trim().split('\n').map(line => JSON.parse(line).id), ['init']);
+    } finally { input.end(); await done; output.destroy(); }
+  }
+  assert.equal((await verify()).ok, true);
+  assert.equal((await controller.status()).state, 'fresh');
+});
+
 async function waitForPid(file) {
   const deadline = Date.now() + 20000;
   while (!existsSync(file) && Date.now() < deadline) await sleep(25);
@@ -371,5 +416,187 @@ test('cancel and EOF reap a running direct check, leaving the previous success i
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
     assert.equal((await controller.status()).state, 'stale');
     rmSync(f.pidFile);
+  }
+});
+
+test('high-bit seal corruption, resealed schema defects, and combined invalid pins fail closed', async ctx => {
+  const f = fixtures(ctx), controller = loadController(f.config);
+  const { record, seal } = recordFiles(f);
+  assert.equal((await controller.call('verify', f.candidate)).ok, true);
+  assert.equal((await controller.status()).state, 'fresh');
+  const validRecord = readFileSync(record), validSeal = readFileSync(seal);
+
+  // High-bit flip on a seal byte must not be masked by ASCII decoding.
+  const flipped = Buffer.from(validSeal);
+  flipped[0] ^= 0x80;
+  writeFileSync(seal, flipped);
+  const badSeal = await controller.status();
+  assert.equal(badSeal.state, 'stale');
+  assert.ok(badSeal.reasons.includes('INVALID_RECORD'));
+  const badReport = await controller.call('report');
+  assert.equal(badReport.ok, false);
+  assert.equal(badReport.value.record, null);
+
+  // Resealed schema/identity defects in plan.checks, checks, reasons, and binding must fail closed.
+  const reseal = mutate => {
+    const copy = JSON.parse(validRecord.toString('utf8'));
+    mutate(copy);
+    const bytes = JSON.stringify(copy);
+    writeFileSync(record, bytes);
+    writeFileSync(seal, hash(bytes));
+  };
+  for (const [label, mutate, expectedCode] of [
+    ['null planned check', r => { r.report.plan.checks[0] = null; }, 'INVALID_RECORD'],
+    ['wrong planned check ID', r => { r.report.plan.checks[0].id = 'other'; }, 'CHECK_SET_CHANGED'],
+    ['duplicate planned check', r => { r.report.plan.checks.push({ ...r.report.plan.checks[0] }); }, 'INVALID_RECORD'],
+    ['malformed check entry', r => { r.report.checks[0] = null; }, 'INVALID_RECORD'],
+    ['malformed reason entry', r => { r.report.reasons = [{ code: 'not-valid' }]; }, 'INVALID_RECORD'],
+    ['malformed binding', r => { r.report.binding = 'bad'; }, 'INVALID_RECORD'],
+  ]) {
+    reseal(mutate);
+    const status = await controller.status();
+    assert.equal(status.state, 'stale', label);
+    assert.ok(status.reasons.includes(expectedCode), `${label}: ${JSON.stringify(status.reasons)}`);
+  }
+
+  // Restore valid proof, then corrupt both external pinned files without updating hashes.
+  writeFileSync(record, validRecord);
+  writeFileSync(seal, validSeal);
+  assert.equal((await controller.status()).state, 'fresh');
+  writeFileSync(f.cfg.policy.file, '{}');
+  writeFileSync(f.cfg.task.file, '{}');
+  const verify = await controller.call('verify', f.candidate);
+  assert.equal(verify.ok, false);
+  for (const code of ['INVALID_POLICY', 'INVALID_TASK']) {
+    assert.ok(verify.value.reasons.includes(code), `verify omitted ${code}: ${JSON.stringify(verify.value)}`);
+  }
+  assert.equal((await controller.status()).state, 'stale');
+});
+
+test('status and report fail closed when a required external executable disappears or is workspace-shadowed', async ctx => {
+  const f = fixtures(ctx);
+  const bin = join(f.root, 'host-bin');
+  mkdirSync(bin);
+  const exeName = process.platform === 'win32' ? 'vstack-fixture-custom-tool.exe' : 'vstack-fixture-custom-tool';
+  const hostExe = join(bin, exeName);
+  copyFileSync(process.execPath, hostExe);
+  // Commit an identically named decoy inside the workspace so workspace stays clean when testing PATH shadowing.
+  copyFileSync(process.execPath, join(f.workspace, exeName));
+  const candidateWithDecoy = f.commit(f.workspace, 'add workspace decoy');
+  const pathKey = Object.keys(process.env).find(k => k.toLowerCase() === 'path') ?? 'PATH';
+  const savedPath = process.env[pathKey];
+  ctx.after(() => { process.env[pathKey] = savedPath; });
+  try {
+    process.env[pathKey] = [f.workspace, bin, savedPath].join(delimiter);
+    const customPolicy = structuredClone(f.policy);
+    customPolicy.checks[0].argv[0] = exeName;
+    const customCfg = f.pin('custom-config.json', {
+      ...f.cfg,
+      policy: f.pin('custom-policy.json', customPolicy),
+    }).file;
+    const controller = loadController(customCfg);
+
+    assert.equal((await controller.call('verify', candidateWithDecoy)).ok, true);
+    assert.equal((await controller.status()).state, 'fresh');
+    const callsAfterVerify = readFileSync(f.calls, 'utf8');
+
+    // Remove the host executable: only the workspace decoy remains on PATH, which must fail closed without executing checks.
+    rmSync(hostExe);
+    const missingStatus = await controller.status();
+    assert.equal(missingStatus.state, 'stale');
+    assert.ok(missingStatus.reasons.includes('EXECUTABLE_UNAVAILABLE'), JSON.stringify(missingStatus));
+    assert.deepEqual(missingStatus.missingChecks, ['lint']);
+    const missingReport = await controller.call('report');
+    assert.equal(missingReport.ok, false);
+    assert.equal(missingReport.value.state, 'stale');
+    assert.ok(missingReport.value.reasons.includes('EXECUTABLE_UNAVAILABLE'));
+    assert.equal(readFileSync(f.calls, 'utf8'), callsAfterVerify);
+
+    // Subsequent verify also fails when only the workspace decoy exists; restoring host binary restores freshness.
+    assert.equal((await controller.call('verify', candidateWithDecoy)).ok, false);
+    copyFileSync(process.execPath, hostExe);
+    assert.equal((await controller.call('verify', candidateWithDecoy)).ok, true);
+    assert.equal((await controller.status()).state, 'fresh');
+
+    // Pinned node control remains fresh even when custom host bin is removed from PATH.
+    process.env[pathKey] = savedPath;
+    const nodeController = loadController(f.config);
+    assert.equal((await nodeController.call('verify', candidateWithDecoy)).ok, true);
+    assert.equal((await nodeController.status()).state, 'fresh');
+  } finally {
+    process.env[pathKey] = savedPath;
+  }
+});
+
+test('duplicate active request ID shuts down connection fail-closed and reaps running check', async ctx => {
+  const f = fixtures(ctx), c = connect(f), controller = loadController(f.config);
+  await c.init();
+  assert.equal(view(await c.call('verify', { candidate: f.candidate })).completed, true);
+  assert.equal((await controller.status()).state, 'fresh');
+  writeFileSync(f.mode, 'wait');
+  c.send({ id: 'dup-active', method: 'tools/call', params: { name: 'verify', arguments: { candidate: f.candidate } } });
+  const pid = await waitForPid(f.pidFile);
+  c.send({ id: 'dup-active', method: 'notifications/cancelled', params: { requestId: 'other', _meta: {} } });
+  const [code, signal] = await c.exit;
+  assert.equal(code, 0);
+  assert.equal(signal, null);
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  assert.equal((await controller.status()).state, 'stale');
+  rmSync(f.pidFile);
+});
+
+test('real stdio stalled-stdout shutdown observation (POSIX exit vs Windows drain control)', async ctx => {
+  const f = fixtures(ctx);
+  const frame = msg => JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n';
+  const launcher = `process.argv=[process.execPath,${JSON.stringify(entry)},'--config',${JSON.stringify(f.config)}];await import(${JSON.stringify(pathToFileURL(entry).href)});process.stderr.write('SERVE_RESOLVED\\n');`;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', launcher], {
+    cwd: f.root, env: f.env, stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let stderr = '', exited = false, exitInfo = null, closed = false, frames = 0, buf = '';
+  child.on('exit', (code, signal) => { exited = true; exitInfo = { code, signal }; });
+  child.on('close', () => { closed = true; });
+  child.stdin.on('error', () => {});
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  child.stdout.on('data', chunk => {
+    buf += chunk;
+    let idx;
+    while ((idx = buf.indexOf('\n')) >= 0) { frames++; buf = buf.slice(idx + 1); }
+  });
+  const waitUntil = async (fn, ms = 10000) => {
+    const deadline = Date.now() + ms;
+    while (!fn() && Date.now() < deadline) await sleep(25);
+    return fn();
+  };
+  try {
+    child.stdin.write(frame({ id: 'init', method: 'initialize', params: {
+      protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'fixture', version: '1' },
+    } }));
+    assert.ok(await waitUntil(() => frames >= 1), stderr || 'missing init reply');
+    child.stdin.write(frame({ method: 'notifications/initialized' }));
+    child.stdout.pause();
+    child.stdin.end(Array.from({ length: 2048 }, (_, i) => frame({ id: 1000 + i, method: 'tools/list' })).join(''));
+    await sleep(1500);
+    const serveResolved = stderr.includes('SERVE_RESOLVED');
+    if (process.platform !== 'win32') {
+      if (serveResolved) {
+        assert.ok(await waitUntil(() => exited, 3000), `POSIX: serve resolved without process exit (stderr=${stderr})`);
+      } else {
+        // If kernel pipe backpressure kept stdin/serve open, draining must complete cleanly.
+        child.stdout.resume();
+        assert.ok(await waitUntil(() => exited, 10000), `POSIX: failed to exit after drain (stderr=${stderr})`);
+      }
+    } else {
+      // Windows control: draining stdout releases the pipe and exits cleanly.
+      child.stdout.resume();
+      assert.ok(await waitUntil(() => exited, 10000), `Windows: failed to exit after drain (stderr=${stderr})`);
+      assert.equal(exitInfo.code, 0);
+    }
+  } finally {
+    child.stdout.resume();
+    child.stdin.end();
+    if (!await waitUntil(() => closed, 5000)) {
+      child.kill();
+      await waitUntil(() => closed, 5000);
+    }
   }
 });

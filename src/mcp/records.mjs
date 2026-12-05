@@ -7,7 +7,40 @@ import { digest, external, readBounded } from './config.mjs';
 
 const limit = 16 * 1024 * 1024;
 const type = 'vstack-local-verification';
+const outcomes = new Set(['PASS', 'FAIL', 'BLOCKED', 'STALE', 'POLICY_VIOLATION', 'ERROR', 'PASS_WITH_EXCEPTIONS']);
+const statuses = new Set(['PASS', 'FAIL', 'ERROR', 'STALE', 'BLOCKED', 'NOT_RUN', 'WAIVED']);
+const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const id = v => typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(v);
+const reasonCode = v => typeof v === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(v);
+const nullableSha = v => v === null || (typeof v === 'string' && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(v));
+const nullableDigest = v => v === null || digest(v);
 const date = value => typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && Number.isFinite(Date.parse(value));
+function readSeal(path) {
+  const raw = readBounded(path, 64);
+  if (raw.some(b => b >= 0x80)) return null;
+  return raw.toString('utf8');
+}
+function validReport(r, candidate) {
+  if (!isObj(r) || r.schemaVersion !== 2 || Object.hasOwn(r, 'signature') || !outcomes.has(r.outcome) || !date(r.finishedAt)) return false;
+  if (!isObj(r.binding) || r.binding.candidate !== candidate || !nullableSha(r.binding.base) || !nullableSha(r.binding.patchId) ||
+      !nullableDigest(r.binding.policySha256) || !nullableDigest(r.binding.taskSha256)) return false;
+  if (!isObj(r.plan) || !Array.isArray(r.plan.checks) || !Array.isArray(r.checks) || !Array.isArray(r.reasons)) return false;
+  const plannedIds = new Set();
+  for (const c of r.plan.checks) {
+    if (!isObj(c) || !id(c.id) || plannedIds.has(c.id)) return false;
+    plannedIds.add(c.id);
+  }
+  const checkIds = new Set();
+  for (const c of r.checks) {
+    if (!isObj(c) || !id(c.id) || checkIds.has(c.id) || !statuses.has(c.status) || typeof c.source !== 'string' ||
+        !nullableDigest(c.definitionSha256) || !nullableDigest(c.inputsSha256)) return false;
+    checkIds.add(c.id);
+  }
+  for (const reason of r.reasons) {
+    if (!isObj(reason) || !reasonCode(reason.code)) return false;
+  }
+  return true;
+}
 function atomicWrite(file, bytes) {
   const temp = `${file}.${randomUUID()}.tmp`;
   try {
@@ -29,20 +62,19 @@ export function openRecords({ cwd, workspaceId, stateRoot }, candidate) {
         if (lstatSync(workspaceLock, { throwIfNoEntry: false })) return { code: 'VERIFY_PENDING' };
         const info = lstatSync(seal, { throwIfNoEntry: false });
         if (!info) return { code: lstatSync(file, { throwIfNoEntry: false }) ? 'INVALID_RECORD' : 'NO_RECORD' };
-        const token = readBounded(seal, 64).toString('ascii');
+        const token = readSeal(seal);
         if (token === 'pending') return { code: 'VERIFY_PENDING' };
+        if (token === null || !digest(token)) return { code: 'INVALID_RECORD' };
         const bytes = readBounded(file, limit);
-        if (!digest(token) || sha256(bytes) !== token) return { code: 'INVALID_RECORD' };
-        if (lstatSync(workspaceLock, { throwIfNoEntry: false }) || readBounded(seal, 64).toString('ascii') !== token) {
-          return { code: 'VERIFY_PENDING' };
-        }
+        if (sha256(bytes) !== token) return { code: 'INVALID_RECORD' };
+        if (lstatSync(workspaceLock, { throwIfNoEntry: false })) return { code: 'VERIFY_PENDING' };
+        const recheck = readSeal(seal);
+        if (recheck === null) return { code: 'INVALID_RECORD' };
+        if (recheck !== token) return { code: 'VERIFY_PENDING' };
         const record = parseJSON(bytes);
-        const r = record?.report;
-        if (Object.keys(record).length !== 6 || record.schemaVersion !== 1 || record.type !== type ||
+        if (!isObj(record) || Object.keys(record).length !== 6 || record.schemaVersion !== 1 || record.type !== type ||
             record.authority !== 'advisory' || record.workspaceId !== workspaceId || !date(record.verifiedAt) ||
-            r?.schemaVersion !== 2 || r.binding?.candidate !== candidate || !date(r.finishedAt) ||
-            !Array.isArray(r.checks) || !Array.isArray(r.plan?.checks) || !Array.isArray(r.reasons) ||
-            Object.hasOwn(r, 'signature')) return { code: 'INVALID_RECORD' };
+            !validReport(record.report, candidate)) return { code: 'INVALID_RECORD' };
         return { record };
       } catch { return { code: 'INVALID_RECORD' }; }
     },

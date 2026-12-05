@@ -91,7 +91,8 @@ export function serve(input, output, controller, { version, signal } = {}) {
       const abort = new AbortController();
       active = { id, abort };
       Promise.resolve().then(async () => {
-        abort.signal.throwIfAborted();
+        // Even a pre-dispatch abort must let verify mark its same-context evidence pending.
+        if (p.name !== 'verify') abort.signal.throwIfAborted();
         const { value, ok } = await controller.call(p.name, args.candidate, { signal: abort.signal });
         if (!abort.signal.aborted) result(id, { content: [{ type: 'text', text: JSON.stringify(value) }],
           structuredContent: value, isError: ok !== true });
