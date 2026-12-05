@@ -87,6 +87,7 @@ test('fenced CLI examples only use flags accepted by their command and type', ()
   const verifySource = read('src/commands/verify.mjs');
   const attestSource = read('src/commands/attest.mjs');
   const replaySource = read('src/commands/replay.mjs');
+  const onboardSource = read('src/commands/onboard.mjs');
   // Read the arrays that feed parseArgs, not a second list of documented flag names.
   const array = (text, name) => {
     const declaration = text.match(new RegExp(`const ${name} = \\[([^\\]]*)\\]`));
@@ -100,7 +101,8 @@ test('fenced CLI examples only use flags accepted by their command and type', ()
   const typeFields = new Map(Array.from(attestSource.matchAll(/^  '?([a-z-]+)'?: (\[[^\n\]]*\]),$/gm),
     ([, type, fields]) => [type, literals(fields)]));
   const replay = [...array(replaySource, 'common'), ...array(replaySource, 'local')];
-  const commands = new Map(Object.entries({ plan: common, verify, gate, attest, replay }));
+  const onboard = [...array(onboardSource, 'stringOpts'), ...array(onboardSource, 'boolOpts')];
+  const commands = new Map(Object.entries({ plan: common, verify, gate, attest, replay, onboard }));
   const rootFlags = ['help', 'version'].filter(flag => read('cli/vstack.mjs').includes(`'--${flag}'`));
 
   const seen = new Set();
