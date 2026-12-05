@@ -253,7 +253,11 @@ test('OB-12: end-to-end offline install -> onboard -> hooked Claude + Pi + MCP s
   assert.equal(piSent.length, 1);
   assert.match(piSent[0].msg.content, /npm\.lint/);
 
-  // 4c. Pre-push cheap-check hook passes lint and does NOT write verification records.
+  // 4c. Generated .git/hooks/pre-push references pre-push.mjs and pins; running cheap checks passes and writes no verification records.
+  const prePushHookText = readFileSync(join(workspace, '.git', 'hooks', 'pre-push'), 'utf8');
+  assert.match(prePushHookText, /pre-push\.mjs/);
+  assert.match(prePushHookText, /git rev-parse --show-toplevel/);
+  assert.ok(prePushHookText.includes(onboardOut.wired.policyPin.sha256));
   const prePushEntry = join(installedPkg, 'src', 'hooks', 'pre-push.mjs');
   const prePushRes = spawnSync(process.execPath, [
     prePushEntry,
@@ -406,5 +410,9 @@ test('OB-12: end-to-end offline install -> onboard -> hooked Claude + Pi + MCP s
   assert.equal(passedReleaseJson.ok, true);
   assert.equal(passedReleaseJson.outcome, 'PASS');
   assert.equal(passedReleaseJson.signed, true);
+  assert.deepEqual(passedReleaseJson.report.checks.map(c => [c.id, c.source, c.status]), [
+    ['npm.lint', 'run', 'PASS'],
+    ['npm.test', 'run', 'PASS'],
+  ]);
   assert.equal(verifyReport(passedReleaseJson.report, { policy: v4Policy }).ok, true);
 });
