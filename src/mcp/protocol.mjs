@@ -46,7 +46,11 @@ export function serve(input, output, controller, { version, signal } = {}) {
       if (Buffer.byteLength(bytes) > responseLimit) {
         bytes = encode({ id: payload.id, error: { code: -32603, message: 'Response exceeds limit' } });
       }
-      if (output.writableLength + Buffer.byteLength(bytes) > 2 * responseLimit) return stop();
+      if (output.writableLength + Buffer.byteLength(bytes) > 2 * responseLimit) {
+        // Drop queued backpressured writes so POSIX stdio does not keep the process alive after stop.
+        output.destroy();
+        return stop();
+      }
       output.write(bytes);
     }
     const error = (id, code, message) => send({ id, error: { code, message } });
