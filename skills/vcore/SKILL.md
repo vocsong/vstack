@@ -134,7 +134,8 @@ in-flight runs and history stay together. Before writing state, run
 absolute state path and appends `.vstack-state/` (or `.vocs-code/playbooks/` for legacy state) to
 `info/exclude` in Git's common directory if missing. Omit `--prepare` for read-only lookup.
 State includes:
-`runs.jsonl`, `evidence/<branch-key>.md`, `verdicts/<branch-key>.json`, `logs/`. The branch key is
+`evidence/<branch-key>.md`, `verdicts/<branch-key>.json`, `logs/`. Raw `runs.jsonl` uses the
+separate routing below; keep existing evidence and builder `--state` pins unchanged. The branch key is
 the branch name percent-encoded: `%` → `%25`, `/` → `%2F`, `\` → `%5C` (in that order), so
 `team/x` becomes `team%2Fx`. It is the same on every shell and two branches never share a key.
 Once `.vstack-state/` exists, new files go there, but builder `status`, `watch`, `stop`, `cleanup`
@@ -148,20 +149,41 @@ into the main checkout.
 
 ## Run record
 
+Resolve the standalone history entry from the **actual integrity-pinned vstack package**. Use the
+absolute `cli/vstack.mjs` file of that package (`PINNED_CLI`), not a bin shim, `node_modules` in
+the target, or `PATH`. The full Pi/Claude package contains `skills/`, `cli/` and `src/` as siblings.
+If the harness copied only the skill files, use the separately verified installed npm package
+for that exact pin; never walk up from the loose copy or search the target. If the pin or
+component cannot be confirmed, hold history writes without falling back to a direct append.
+
+```sh
+node -e 'try { const f=require("node:fs"),p=require("node:path"),a=process.argv[1]; if(!p.isAbsolute(a)) throw 0; const c=f.realpathSync.native(a),r=p.dirname(p.dirname(c)),e=p.join(r,"src","history","history.mjs"); if(c!==p.join(r,"cli","vstack.mjs")||!f.statSync(c).isFile()||f.realpathSync.native(e)!==e||!f.statSync(e).isFile()) throw 0; console.log(e) } catch { process.exitCode=2 }' -- "$PINNED_CLI"
+```
+
 (`done` is a run that finished without a PR, e.g. a review or report only.)
 
 Only the top-level lead appends to `runs.jsonl`. Delegated builders, independent verifiers,
 reviewers and prototype subagents never write it, even when they follow a playbook; their trace
 lives in `builders/`, `verdicts/` and `logs/`. Say so in every brief you hand to one.
 
-Append one JSON line at the start (`"outcome":"started"`) and one at the end of every run, with
-the same `run` id (readers pair them by `run`; a start with no end is an abandoned run). On a
+Use `node <history-entry> start --workspace <checkout>` with versioned stdin at top-level start;
+use `finish` at the first explicit end, even `held`. See [history input and recovery](../../docs/history.md).
+Never put raw events in argv. New raw writes go to ignored `.vstack-state/runs.jsonl` in the main
+checkout. Read legacy first; do not copy, rewrite, or backfill it. Keep the same `run` on both
+lines. An unmatched start is not a completion. On a
 `vfeature` end line, set `"acceptance":"passed|failed|pending|gated"` separately from `outcome`:
 use the observed check result, `pending` if not run, or `gated` for an explicit rollout gate (name
 what is pending and its owner in `note`). Other playbooks and start lines omit `acceptance`.
 A `held` end keeps the run's builder worktrees through `builders.mjs sweep`, since the open PR may
-still need fixes. When the hold resolves, append another end line with the same `run` id
-(`merged`, `abandoned`, …); the latest end line wins.
+still need fixes. When the hold resolves, use `finish` with `phase: "resolve"` and the exact
+previous held event. Only the local latest outcome changes. The first end freezes the public
+row and cadence membership. Use typed observations, not inferences from old prose; empty is not PASS.
+
+Every tenth distinct first end starts ranked analysis. In the same lead turn, continue the
+unresolved scheduled batch through `vretro`, including normal proposal publication if authorized.
+If interrupted, resume by batch ID; don't start a replacement run or wait for another ten.
+Queued public history (including before onboarding) does not delay learning. Automatic retro and
+publication are phases of this run, not new completions.
 
 ```json
 {"run":"<id>","ts":"<ISO>","playbook":"<name>","trigger":"command|auto","size":"trivial|small|large","harness":"<name>","model":"<id>","gates":["<question> → <answer>"],"slices":1,"reviewRounds":1,"verdicts":["VERIFIED|INCONCLUSIVE|NOT VERIFIED"],"escalations":[],"overridesUsed":[],"outcome":"started|merged|held|done|escalated|abandoned","pr":"<url or null>","note":"<one line, e.g. a gap>"}
