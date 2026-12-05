@@ -147,7 +147,7 @@ Ready first: T1. Then T1b and T2 in parallel; T1c after T1b; then T3, T4, T5, T6
 - [ ] T3 Onboarding
 - [ ] T4 Hooks
 - [ ] T5 MCP server
-- [ ] T6 Learning loop
+- [x] T6 Learning loop (vocsong/vstack PR 15)
 - [ ] T7 Release gate
 - [ ] T8 Docs and integrated acceptance
 
