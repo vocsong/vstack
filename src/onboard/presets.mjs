@@ -75,7 +75,10 @@ export function grillQuestions(discovery) {
 
 /** Accept every recommended answer for unattended --defaults onboarding and record each default taken (OB-04). */
 export function defaultsFor(discovery, overrides = {}) {
-  const questions = grillQuestions(discovery);
+  const effectiveDiscovery = overrides.preset && PRESETS.includes(overrides.preset)
+    ? { ...discovery, recommendedPreset: overrides.preset }
+    : discovery;
+  const questions = grillQuestions(effectiveDiscovery);
   const answers = {};
   const defaultsTaken = [];
   for (const q of questions) {

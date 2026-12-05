@@ -162,9 +162,14 @@ test('onboard presets: light, standard, and strict produce distinct schema-valid
   assert.deepEqual(strict.rules.find(r => r.id === 'auth')?.approvals, ['policy-owner']);
   assert.ok(strict.rules.some(r => r.id === 'agent-instructions'));
   assert.ok(strict.checks.some(c => c.id === 'attested.release' && c.source === 'attested'));
+
+  // Hosted-CI default tracks explicit --preset override when --hosted-ci is omitted.
+  const lightDisc = discoverRepo(sampleRepoFixture(t, { withPython: false, withAuth: false }).workspace);
+  assert.equal(lightDisc.recommendedPreset, 'light');
+  assert.equal(defaultsFor(lightDisc, { preset: 'strict' }).answers.hostedCi, 'required');
 });
 
-test('onboard fail-closed invariants: requires mode flag, requires SRI for workflow, respects existing pre-push/core.hooksPath and existing policy', t => {
+test('onboard fail-closed invariants: requires mode flag, requires valid SRI before writes, respects global/local core.hooksPath and kept policy', t => {
   const f = sampleRepoFixture(t, { withPython: false, withAuth: false });
 
   // Poetry-only pyproject.toml without [tool.pytest or test files must not invent python.pytest.
@@ -173,17 +178,45 @@ test('onboard fail-closed invariants: requires mode flag, requires SRI for workf
   assert.equal(disc.checks.some(c => c.id === 'python.pytest'), false);
   rmSync(join(f.workspace, 'pyproject.toml'));
 
-  // Calling onboard without --questions, --defaults, or --preset fails closed with exit 2.
+  // Calling onboard without --questions, --defaults, or --preset fails closed with exit 2 and writes nothing.
   const noMode = spawnSync(process.execPath, [cli, 'onboard', '--workspace', f.workspace], { encoding: 'utf8' });
   assert.equal(noMode.status, 2);
   assert.match(noMode.stdout, /INVALID_INPUT/);
+  assert.equal(existsSync(join(f.workspace, '.vstack')), false);
 
-  // Generating workflow without --vstack-integrity fails closed (no fake SRI placeholder).
+  // Generating workflow without --vstack-integrity or with malformed SRI fails closed BEFORE writing any files.
   const noSri = spawnSync(process.execPath, [cli, 'onboard', '--workspace', f.workspace, '--defaults'], { encoding: 'utf8' });
   assert.equal(noSri.status, 2);
   assert.match(noSri.stdout, /--vstack-integrity/);
+  assert.equal(existsSync(join(f.workspace, '.vstack')), false);
+  assert.equal(existsSync(join(f.workspace, '.github')), false);
 
-  // Skipping workflow with --no-workflow succeeds without --vstack-integrity, and keeps existing pre-push + policy unless --force.
+  const badSri = spawnSync(process.execPath, [
+    cli, 'onboard', '--workspace', f.workspace, '--defaults', '--vstack-integrity', 'sha512-not-valid',
+  ], { encoding: 'utf8' });
+  assert.equal(badSri.status, 2);
+  assert.equal(existsSync(join(f.workspace, '.vstack')), false);
+
+  // Global core.hooksPath via GIT_CONFIG_GLOBAL fails closed BEFORE writing .vstack, hooks, MCP, or external pins.
+  const globalCfg = join(f.root, 'global.gitconfig');
+  writeFileSync(globalCfg, '[core]\n\thooksPath = custom-global-hooks\n');
+  const globalHooksRes = spawnSync(process.execPath, [
+    cli, 'onboard',
+    '--workspace', f.workspace,
+    '--defaults',
+    '--no-workflow',
+    '--state-root', f.stateRoot,
+    '--base-repository', f.protectedRepo,
+  ], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: globalCfg } });
+  assert.equal(globalHooksRes.status, 2);
+  assert.match(globalHooksRes.stdout, /CUSTOM_HOOKS_PATH/);
+  assert.equal(existsSync(join(f.workspace, '.vstack')), false);
+  assert.equal(existsSync(join(f.workspace, '.claude')), false);
+  assert.equal(existsSync(join(f.workspace, '.mcp.json')), false);
+  assert.equal(existsSync(join(f.workspace, '.pi')), false);
+  assert.equal(existsSync(join(f.stateRoot, 'controller.json')), false);
+
+  // Skipping workflow with --no-workflow succeeds without --vstack-integrity, keeps existing pre-push + policy unless --force, and warns.
   const prePushPath = join(f.workspace, '.git', 'hooks', 'pre-push');
   mkdirSync(join(f.workspace, '.git', 'hooks'), { recursive: true });
   writeFileSync(prePushPath, '#!/bin/sh\necho custom-hook\n');
@@ -208,10 +241,14 @@ test('onboard fail-closed invariants: requires mode flag, requires SRI for workf
   const keepOut = JSON.parse(keepRes.stdout);
   assert.equal(keepOut.ok, true);
   assert.equal(readFileSync(prePushPath, 'utf8'), '#!/bin/sh\necho custom-hook\n');
+  assert.equal(keepOut.warnings.length, 1);
+  assert.match(keepOut.warnings[0], /pre-push/);
   assert.deepEqual(keepOut.proof.checkRuns.map(c => c.id), ['npm.lint']);
   assert.equal(readFileSync(keepOut.wired.policyPin.file, 'utf8'), readFileSync(join(f.workspace, '.vstack', 'policy.json'), 'utf8'));
+  assert.match(keepOut.prBody, /`npm\.lint`/);
+  assert.doesNotMatch(keepOut.prBody, /`npm\.test`/);
 
-  // With --force, existing pre-push hook is replaced.
+  // With --force, existing pre-push hook is replaced with worktree-safe wrapper.
   const forceRes = spawnSync(process.execPath, [
     cli, 'onboard',
     '--workspace', f.workspace,
@@ -222,9 +259,11 @@ test('onboard fail-closed invariants: requires mode flag, requires SRI for workf
     '--force',
   ], { encoding: 'utf8' });
   assert.equal(forceRes.status, 0, `${forceRes.stderr}\n${forceRes.stdout}`);
-  assert.match(readFileSync(prePushPath, 'utf8'), /pre-push\.mjs/);
+  const hookText = readFileSync(prePushPath, 'utf8');
+  assert.match(hookText, /pre-push\.mjs/);
+  assert.match(hookText, /git rev-parse --show-toplevel/);
 
-  // Custom core.hooksPath fails closed instead of silently writing to .git/hooks.
+  // Repo-local core.hooksPath also fails closed.
   f.git(f.workspace, 'config', 'core.hooksPath', '.githooks');
   const hooksPathRes = spawnSync(process.execPath, [
     cli, 'onboard',

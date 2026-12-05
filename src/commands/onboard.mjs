@@ -4,7 +4,7 @@ import { exitCodes } from '../exit.mjs';
 import { discoverRepo } from '../onboard/discover.mjs';
 import { buildPolicy, defaultsFor, grillQuestions, PRESETS } from '../onboard/presets.mjs';
 import { renderOverlay } from '../onboard/render.mjs';
-import { wireProject } from '../onboard/wire.mjs';
+import { resolveEffectivePolicy, wireProject } from '../onboard/wire.mjs';
 import { proveOnboarding } from '../onboard/prove.mjs';
 
 const stringOpts = ['workspace', 'preset', 'merge-policy', 'hosted-ci', 'state-root', 'base-repository', 'base-ref', 'vstack-version', 'vstack-integrity', 'logs'];
@@ -44,14 +44,15 @@ export default async function run(raw) {
       ...(v['no-workflow'] ? { installWorkflow: false } : {}),
     };
     const { answers, defaultsTaken } = defaultsFor(discovery, overrides);
-    const policy = buildPolicy(discovery, answers);
-    const overlay = renderOverlay(discovery, answers, policy, defaultsTaken);
+    const generatedPolicy = buildPolicy(discovery, answers);
+    const { policy: effectivePolicy } = resolveEffectivePolicy(v.workspace, generatedPolicy, { force: Boolean(v.force) });
+    const overlay = renderOverlay(discovery, answers, effectivePolicy, defaultsTaken);
 
     const wired = wireProject({
       workspace: v.workspace,
       discovery,
       answers,
-      policy,
+      policy: effectivePolicy,
       overlay,
       stateRoot: v['state-root'],
       baseRepository: v['base-repository'],
@@ -85,6 +86,7 @@ export default async function run(raw) {
         defaultsTaken,
         policy: wired.effectivePolicy,
         wired,
+        warnings: wired.warnings,
         prBody: overlay.prBody,
         ...(proof ? { proof } : {}),
       },
