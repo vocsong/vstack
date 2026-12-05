@@ -33,6 +33,9 @@ export default async function run(raw) {
     if (v.questions) {
       return { value: { discovery, questions }, exitCode: exitCodes.PASS };
     }
+    if (!v.defaults && v.preset === undefined) {
+      throw new Error('pass --questions for interactive grilling, --defaults for unattended onboarding, or explicit --preset');
+    }
 
     const overrides = {
       ...(v.preset !== undefined ? { preset: v.preset } : {}),
@@ -65,7 +68,7 @@ export default async function run(raw) {
       if (!logsDir) throw new Error('--prove requires --logs DIR or --state-root DIR outside the workspace');
       proof = await proveOnboarding({
         workspace: v.workspace,
-        policy,
+        policy: wired.effectivePolicy,
         logsDir,
         controllerConfigPath: wired.controllerConfigPath,
       });
@@ -80,7 +83,7 @@ export default async function run(raw) {
         questions,
         answers,
         defaultsTaken,
-        policy,
+        policy: wired.effectivePolicy,
         wired,
         prBody: overlay.prBody,
         ...(proof ? { proof } : {}),

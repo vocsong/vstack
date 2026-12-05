@@ -139,3 +139,101 @@ test('OB-03, OB-04, OB-16: vstack onboard --defaults --prove validates policy, r
   // No engine copy placed inside the target repository.
   assert.equal(existsSync(join(f.workspace, 'cli', 'vstack.mjs')), false);
 });
+
+test('onboard presets: light, standard, and strict produce distinct schema-valid policies', t => {
+  const f = sampleRepoFixture(t, { withPython: false, withAuth: true });
+  mkdirSync(join(f.workspace, 'src', 'payments'), { recursive: true });
+  writeFileSync(join(f.workspace, 'src', 'payments', 'charge.js'), 'export const charge = () => true;\n');
+  const discovery = discoverRepo(f.workspace);
+  assert.equal(discovery.recommendedPreset, 'strict');
+
+  const light = buildPolicy(discovery, { preset: 'light', hostedCi: 'none' });
+  const standard = buildPolicy(discovery, { preset: 'standard', hostedCi: 'suggested' });
+  const strict = buildPolicy(discovery, { preset: 'strict', hostedCi: 'required' });
+
+  assert.deepEqual(validatePolicy(light), []);
+  assert.deepEqual(validatePolicy(standard), []);
+  assert.deepEqual(validatePolicy(strict), []);
+
+  assert.equal(light.rules.some(r => r.id === 'auth'), false);
+  assert.equal(standard.rules.find(r => r.id === 'auth')?.level, 'V3');
+  assert.equal(standard.rules.find(r => r.id === 'critical')?.level, 'V3');
+  assert.equal(strict.rules.find(r => r.id === 'critical')?.level, 'V4');
+  assert.deepEqual(strict.rules.find(r => r.id === 'auth')?.approvals, ['policy-owner']);
+  assert.ok(strict.rules.some(r => r.id === 'agent-instructions'));
+  assert.ok(strict.checks.some(c => c.id === 'attested.release' && c.source === 'attested'));
+});
+
+test('onboard fail-closed invariants: requires mode flag, requires SRI for workflow, respects existing pre-push/core.hooksPath and existing policy', t => {
+  const f = sampleRepoFixture(t, { withPython: false, withAuth: false });
+
+  // Poetry-only pyproject.toml without [tool.pytest or test files must not invent python.pytest.
+  writeFileSync(join(f.workspace, 'pyproject.toml'), '[tool.poetry]\nname = "demo"\n');
+  const disc = discoverRepo(f.workspace);
+  assert.equal(disc.checks.some(c => c.id === 'python.pytest'), false);
+  rmSync(join(f.workspace, 'pyproject.toml'));
+
+  // Calling onboard without --questions, --defaults, or --preset fails closed with exit 2.
+  const noMode = spawnSync(process.execPath, [cli, 'onboard', '--workspace', f.workspace], { encoding: 'utf8' });
+  assert.equal(noMode.status, 2);
+  assert.match(noMode.stdout, /INVALID_INPUT/);
+
+  // Generating workflow without --vstack-integrity fails closed (no fake SRI placeholder).
+  const noSri = spawnSync(process.execPath, [cli, 'onboard', '--workspace', f.workspace, '--defaults'], { encoding: 'utf8' });
+  assert.equal(noSri.status, 2);
+  assert.match(noSri.stdout, /--vstack-integrity/);
+
+  // Skipping workflow with --no-workflow succeeds without --vstack-integrity, and keeps existing pre-push + policy unless --force.
+  const prePushPath = join(f.workspace, '.git', 'hooks', 'pre-push');
+  mkdirSync(join(f.workspace, '.git', 'hooks'), { recursive: true });
+  writeFileSync(prePushPath, '#!/bin/sh\necho custom-hook\n');
+
+  const customPolicy = buildPolicy(discoverRepo(f.workspace), { preset: 'light', hostedCi: 'none' });
+  customPolicy.checks = customPolicy.checks.filter(c => c.id === 'npm.lint');
+  customPolicy.fallback.require = ['npm.lint'];
+  customPolicy.rules.find(r => r.id === 'verification-policy').require = ['npm.lint'];
+  mkdirSync(join(f.workspace, '.vstack'), { recursive: true });
+  writeFileSync(join(f.workspace, '.vstack', 'policy.json'), `${JSON.stringify(customPolicy, null, 2)}\n`);
+
+  const keepRes = spawnSync(process.execPath, [
+    cli, 'onboard',
+    '--workspace', f.workspace,
+    '--defaults',
+    '--no-workflow',
+    '--state-root', f.stateRoot,
+    '--base-repository', f.protectedRepo,
+    '--prove',
+  ], { encoding: 'utf8' });
+  assert.equal(keepRes.status, 0, `${keepRes.stderr}\n${keepRes.stdout}`);
+  const keepOut = JSON.parse(keepRes.stdout);
+  assert.equal(keepOut.ok, true);
+  assert.equal(readFileSync(prePushPath, 'utf8'), '#!/bin/sh\necho custom-hook\n');
+  assert.deepEqual(keepOut.proof.checkRuns.map(c => c.id), ['npm.lint']);
+  assert.equal(readFileSync(keepOut.wired.policyPin.file, 'utf8'), readFileSync(join(f.workspace, '.vstack', 'policy.json'), 'utf8'));
+
+  // With --force, existing pre-push hook is replaced.
+  const forceRes = spawnSync(process.execPath, [
+    cli, 'onboard',
+    '--workspace', f.workspace,
+    '--defaults',
+    '--no-workflow',
+    '--state-root', f.stateRoot,
+    '--base-repository', f.protectedRepo,
+    '--force',
+  ], { encoding: 'utf8' });
+  assert.equal(forceRes.status, 0, `${forceRes.stderr}\n${forceRes.stdout}`);
+  assert.match(readFileSync(prePushPath, 'utf8'), /pre-push\.mjs/);
+
+  // Custom core.hooksPath fails closed instead of silently writing to .git/hooks.
+  f.git(f.workspace, 'config', 'core.hooksPath', '.githooks');
+  const hooksPathRes = spawnSync(process.execPath, [
+    cli, 'onboard',
+    '--workspace', f.workspace,
+    '--defaults',
+    '--no-workflow',
+    '--state-root', f.stateRoot,
+    '--base-repository', f.protectedRepo,
+  ], { encoding: 'utf8' });
+  assert.equal(hooksPathRes.status, 2);
+  assert.match(hooksPathRes.stdout, /CUSTOM_HOOKS_PATH/);
+});

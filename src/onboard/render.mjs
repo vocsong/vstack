@@ -3,7 +3,7 @@ export function renderOverlay(discovery, answers, policy, defaultsTaken = []) {
   const mergePolicy = answers.mergePolicy === 'auto' ? 'auto' : 'hold';
   const preset = answers.preset ?? 'standard';
   const checkRows = policy.checks.length
-    ? policy.checks.map(c => `| \`${c.id}\` | ${c.kinds.join(', ')} | \`${c.argv.join(' ')}\` |`).join('\n')
+    ? policy.checks.map(c => `| \`${c.id}\` | ${c.kinds.join(', ')} | ${Array.isArray(c.argv) ? `\`${c.argv.join(' ')}\`` : `attested (${c.procedure ?? 'runner evidence'})`} |`).join('\n')
     : '| (none discovered) | — | Add checks to `.vstack/policy.json` |';
 
   const featureMap = [

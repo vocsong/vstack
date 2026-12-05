@@ -11,7 +11,9 @@
 5. **Prove (`--prove`):** validates `.vstack/policy.json`, runs every listed runnable check once with saved logs outside the workspace, triggers the Claude Stop hook and Pi extension on an unverified claim, and checks that the MCP server exposes exactly `plan`, `verify`, `gate`, `status`, and `report`.
 
 ```sh
-vstack onboard --workspace "$WORKSPACE" --defaults --state-root "$STATE_DIR" --base-repository "$PROTECTED_REPO" --prove
+vstack onboard --workspace "$WORKSPACE" --defaults --state-root "$STATE_DIR" --base-repository "$PROTECTED_REPO" --vstack-version "$VSTACK_VERSION" --vstack-integrity "$VSTACK_INTEGRITY" --prove
 ```
+
+Pass `--no-workflow` to skip generating `.github/workflows/vstack.yml` when no published CLI integrity pin is configured yet. Machine-local absolute paths in `.claude/settings.json`, `.mcp.json`, and `.pi/extensions/vstack-guard.mjs` reflect the local pinned installation and controller config on this host.
 
 See the [operator guide](operator-guide.md), [MCP controller](mcp.md), [hooks](hooks.md), and [project CI](project-ci.md).

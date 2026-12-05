@@ -130,7 +130,12 @@ export function discoverRepo(workspace) {
     files.some(f => f.endsWith('.py'));
   if (hasPython) {
     languages.push('python');
-    const pytestConfig = rootFiles.some(f => ['pyproject.toml', 'pytest.ini'].includes(f)) || files.some(f => /(?:^|\/)test_[^/]+\.py$|_test\.py$/.test(f));
+    let pyprojectHasPytest = false;
+    if (rootFiles.includes('pyproject.toml')) {
+      try { pyprojectHasPytest = /\[tool\.pytest/i.test(readFileSync(join(cwd, 'pyproject.toml'), 'utf8')); }
+      catch { /* unreadable */ }
+    }
+    const pytestConfig = rootFiles.includes('pytest.ini') || pyprojectHasPytest || files.some(f => /(?:^|\/)test_[^/]+\.py$|_test\.py$/.test(f));
     if (pytestConfig) {
       checks.push({
         id: 'python.pytest',

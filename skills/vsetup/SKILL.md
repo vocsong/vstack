@@ -45,7 +45,7 @@ and lists every default taken in the PR body.
 
 ## 3. Write the repo policy, overlay, hooks and MCP wiring
 
-Use `vstack onboard --workspace <repo> --preset <light|standard|strict> --merge-policy <hold|auto> --hosted-ci <none|suggested|required> --state-root <external-state> --base-repository <protected-repo> --prove`
+Use `vstack onboard --workspace <repo> --preset <light|standard|strict> --merge-policy <hold|auto> --hosted-ci <none|suggested|required> --state-root <external-state> --base-repository <protected-repo> --vstack-version <ver> --vstack-integrity <sha512-...> --prove` (or `--no-workflow` when skipping workflow generation)
 to generate `.vstack/policy.json`, `.vstack/{feature-map,standards,merge}.md`, `.github/workflows/vstack.yml`,
 and project-scoped Claude Stop hook, Pi extension, `.mcp.json`, and pre-push hook wiring from the
 external pinned CLI installation. Use the repo overlay selected by vcore when refreshing, including

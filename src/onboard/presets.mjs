@@ -2,6 +2,23 @@ import { validatePolicy } from '../policy.mjs';
 
 export const PRESETS = Object.freeze(['light', 'standard', 'strict']);
 
+const levelRank = { V0: 0, V1: 1, V2: 2, V3: 3, V4: 4 };
+const attestedByKind = {
+  build: { level: 'V1', procedure: 'Build the affected deliverable from the pinned source.' },
+  lint: { level: 'V1', procedure: 'Run the project lint rules on the affected surface.' },
+  types: { level: 'V1', procedure: 'Check types or static contracts on the affected surface.' },
+  unit: { level: 'V1', procedure: 'Run unit tests covering the changed behavior.' },
+  regression: { level: 'V1', procedure: 'Run regression tests guarding the changed behavior.' },
+  integration: { level: 'V2', procedure: 'Run affected subsystem integration tests.' },
+  contract: { level: 'V2', procedure: 'Check boundary compatibility for consumers.' },
+  negative: { level: 'V2', procedure: 'Exercise invalid inputs and rejected operations.' },
+  security: { level: 'V3', procedure: 'Verify effective security controls at the impacted boundary.' },
+  resilience: { level: 'V3', procedure: 'Exercise failure, recovery, and degraded behavior.' },
+  formal: { level: 'V4', procedure: 'Recheck project-specific invariants and record the proof.' },
+  fault: { level: 'V4', procedure: 'Run targeted fault-injection checks.' },
+  release: { level: 'V4', procedure: 'Verify release prerequisites on the controlled runner.' },
+};
+
 /**
  * Build the minimal list of undiscoverable onboarding decisions.
  * Question 1 ALWAYS offers the light / standard / strict preset with discovery's recommendation first (OB-14).
@@ -10,9 +27,9 @@ export function grillQuestions(discovery) {
   const rec = PRESETS.includes(discovery.recommendedPreset) ? discovery.recommendedPreset : 'standard';
   const orderedPresets = [rec, ...PRESETS.filter(p => p !== rec)];
   const presetLabels = {
-    light: 'light — V0/V1 checks, advisory local workflow, hold PRs by default',
-    standard: 'standard — V1 default with V2/V3 risk rules, pre-push hook, on-demand + release CI',
-    strict: 'strict — V1+ with policy-owner approvals on risky/policy paths and human merge holds',
+    light: 'light — V0/V1 checks only, minimal rules, CI-independent by default',
+    standard: 'standard — V1/V2/V3 risk rules with attested higher-level controls and suggested CI on risky paths',
+    strict: 'strict — V1–V4 risk rules with policy-owner approvals, required CI on risky paths, and human merge holds',
   };
   return [
     {
@@ -25,7 +42,7 @@ export function grillQuestions(discovery) {
     {
       id: 'mergePolicy',
       question: 'Should verified PRs auto-merge or always hold for a human?',
-      recommended: rec === 'strict' ? 'hold' : 'hold',
+      recommended: 'hold',
       options: [
         { id: 'hold', label: 'hold — require human merge after verification and review (Recommended)' },
         { id: 'auto', label: 'auto — squash-merge automatically when independent verification, review, and required CI pass' },
@@ -35,7 +52,7 @@ export function grillQuestions(discovery) {
     {
       id: 'hostedCi',
       question: 'When should hosted CI run on pull requests / branches?',
-      recommended: rec === 'light' ? 'none' : 'suggested',
+      recommended: rec === 'light' ? 'none' : rec === 'strict' ? 'required' : 'suggested',
       options: [
         { id: 'none', label: 'none — local + controller verification only; release gate runs in CI' },
         { id: 'suggested', label: 'suggested — on-demand CI advice for risky/delivery paths, plus post-merge and release gate' },
@@ -76,20 +93,18 @@ export function defaultsFor(discovery, overrides = {}) {
   return { answers, defaultsTaken };
 }
 
-/** Build a schema-valid v2 project policy from discovered checks and onboarding answers. */
+/** Build a schema-valid v2 project policy with distinct light / standard / strict risk escalation. */
 export function buildPolicy(discovery, answers) {
   const preset = PRESETS.includes(answers.preset) ? answers.preset : 'standard';
   const ci = ['none', 'suggested', 'required'].includes(answers.hostedCi) ? answers.hostedCi : 'none';
   const checks = structuredClone(discovery.checks ?? []);
   const checkIds = checks.map(c => c.id);
 
-  // Determine whether discovered checks cover V1 mandatory kinds (build, lint, types, unit, regression).
   const coveredKinds = new Set(checks.flatMap(c => c.kinds));
   const v1Mandatory = ['build', 'lint', 'types', 'unit', 'regression'];
   const hasFullV1 = v1Mandatory.every(k => coveredKinds.has(k));
   const defaultLevel = preset === 'light' || !hasFullV1 ? 'V0' : 'V1';
 
-  // Ensure every discovered check's level does not exceed defaultLevel when running V0, so planning selects it cleanly.
   for (const check of checks) {
     check.level = defaultLevel;
   }
@@ -104,45 +119,91 @@ export function buildPolicy(discovery, answers) {
       description: 'Non-executable documentation changes',
       rationale: 'Review prose without forcing unrelated build checks unless required.',
     },
-    {
-      id: 'verification-policy',
-      paths: ['.vstack/**'],
-      level: defaultLevel,
-      require: checkIds,
-      ...(preset === 'strict' ? { approvals: ['policy-owner'] } : {}),
-      ci,
-      description: 'Verification policy and playbook overlay',
-      rationale: 'Protect changes to the project verification policy and rules.',
-    },
-    {
-      id: 'delivery',
-      paths: ['.github/workflows/**', '.github/actions/**'],
-      level: defaultLevel,
-      require: checkIds,
-      ci: ci === 'none' ? 'suggested' : ci,
-      description: 'CI and delivery workflows',
-      rationale: 'Workflow changes warrant hosted CI verification.',
-    },
   ];
 
-  for (const area of discovery.riskyAreas ?? []) {
+  if (preset !== 'light') {
+    rules.push(
+      {
+        id: 'verification-policy',
+        paths: ['.vstack/**'],
+        level: preset === 'strict' ? 'V3' : 'V2',
+        require: checkIds,
+        ...(preset === 'strict' ? { approvals: ['policy-owner'] } : {}),
+        ci: preset === 'strict' ? 'required' : ci,
+        description: 'Verification policy and playbook overlay',
+        rationale: 'Protect changes to the project verification policy and rules.',
+      },
+      {
+        id: 'delivery',
+        paths: ['.github/workflows/**', '.github/actions/**'],
+        level: 'V2',
+        require: checkIds,
+        ci: ci === 'none' ? 'suggested' : ci,
+        description: 'CI and delivery workflows',
+        rationale: 'Workflow changes warrant hosted CI verification.',
+      },
+    );
+
+    if (preset === 'strict') {
+      rules.push({
+        id: 'agent-instructions',
+        paths: ['AGENTS.md', 'CLAUDE.md', '.claude/**', '.pi/**', '.mcp.json'],
+        level: 'V3',
+        require: checkIds,
+        approvals: ['policy-owner'],
+        ci: 'required',
+        description: 'Agent instructions and harness configuration',
+        rationale: 'Require independent review and policy-owner approval for agent instruction changes.',
+      });
+    }
+
     const pathMap = {
       auth: ['**/{auth,authentication,authorization,permission,permissions,credentials,crypto}/**'],
       migrations: ['**/{migrations,migrate}/**'],
       critical: ['**/{sandbox,isolation,payments,safety-critical}/**'],
     };
-    const paths = pathMap[area.id];
-    if (!paths) continue;
+    for (const area of discovery.riskyAreas ?? []) {
+      const paths = pathMap[area.id];
+      if (!paths) continue;
+      const areaLevel = preset === 'strict' ? area.level : (area.level === 'V4' ? 'V3' : area.level);
+      rules.push({
+        id: area.id,
+        paths,
+        level: areaLevel,
+        require: checkIds,
+        ...(preset === 'strict' ? { approvals: ['policy-owner'] } : {}),
+        ci: preset === 'strict' ? 'required' : (area.ci ?? ci),
+        description: `Risky area: ${area.id}`,
+        rationale: `Escalate ${area.id} paths to ${areaLevel} with ${preset === 'strict' ? 'required' : (area.ci ?? ci)} hosted CI advice.`,
+      });
+    }
+  } else {
     rules.push({
-      id: area.id,
-      paths,
+      id: 'verification-policy',
+      paths: ['.vstack/**'],
       level: defaultLevel,
       require: checkIds,
-      ...(preset === 'strict' ? { approvals: ['policy-owner'] } : {}),
-      ci: area.ci ?? ci,
-      description: `Risky area: ${area.id}`,
-      rationale: `Require all discovered checks and ${area.ci ?? ci} hosted CI advice for ${area.id} paths.`,
+      ci: 'none',
+      description: 'Verification policy and playbook overlay',
+      rationale: 'Run discovered checks when updating project verification settings.',
     });
+  }
+
+  // Add attested checks for any mandatory kinds required by higher-level rules (V1-V4) not covered by runnable checks.
+  const maxRuleRank = Math.max(levelRank[defaultLevel], ...rules.map(r => levelRank[r.level]));
+  for (const [kind, spec] of Object.entries(attestedByKind)) {
+    if (levelRank[spec.level] <= maxRuleRank && !coveredKinds.has(kind)) {
+      checks.push({
+        id: `attested.${kind}`,
+        kinds: [kind],
+        level: spec.level,
+        source: 'attested',
+        attestedBy: ['runner'],
+        procedure: spec.procedure,
+        description: `Attested ${kind} control for ${spec.level} rules.`,
+        rationale: 'Replace with a runnable check or supply signed runner evidence when a higher-level rule applies.',
+      });
+    }
   }
 
   const policy = {
