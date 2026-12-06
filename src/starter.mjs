@@ -4,6 +4,7 @@ import { git, treeEntry } from './git.mjs';
 import { parseJSON, requireOutside } from './policy.mjs';
 
 const scripts = [['lint', 'lint'], ['typecheck', 'types'], ['types', 'types'], ['build', 'build'], ['test', 'build']];
+export const starterTestCheckIds = Object.freeze(new Set(['npm-test', 'pytest', 'go-test', 'cargo-test']));
 
 function npmEntry(cwd) {
   const bin = dirname(process.execPath);

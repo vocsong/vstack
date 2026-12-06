@@ -254,3 +254,40 @@ test('OB-16 (hooks): pre-push runs only cheap build/lint/types checks and never 
   assert.equal(parsed.ok, false);
   assert.ok(parsed.reasons.some(r => r.code === 'CHECK_FAILED'));
 });
+
+test('OB-16 (hooks): pre-push in advisory starter mode skips exit-only test runners like npm-test', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'vstack-prepush-starter-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const origin = join(root, 'origin');
+  const workspace = join(root, 'workspace');
+  mkdirSync(origin);
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const configure = cwd => {
+    git(cwd, 'config', 'user.name', 'Fixture');
+    git(cwd, 'config', 'user.email', 'fixture@example.invalid');
+    git(cwd, 'config', 'core.autocrlf', 'false');
+    git(cwd, 'config', 'commit.gpgSign', 'false');
+  };
+  git(origin, 'init', '-qb', 'main');
+  configure(origin);
+  writeFileSync(join(origin, 'package.json'), JSON.stringify({
+    name: 'starter-fixture',
+    scripts: {
+      lint: 'node -e "process.exit(0)"',
+      build: 'node -e "process.exit(0)"',
+      test: 'node -e "console.error(\'full test suite must not run in pre-push\'); process.exit(1)"',
+    },
+  }, null, 2));
+  git(origin, 'add', '.');
+  git(origin, 'commit', '-qm', 'base');
+
+  git(root, 'clone', '-q', origin, workspace);
+  configure(workspace);
+  writeFileSync(join(workspace, 'index.js'), 'export const v = 1;\n');
+  git(workspace, 'add', '.');
+  git(workspace, 'commit', '-qm', 'change');
+
+  const res = await runPrePush({ cwd: workspace, baseRef: 'origin/main' });
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.checks.map(c => c.id), ['npm-lint', 'npm-build']);
+});
