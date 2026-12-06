@@ -371,6 +371,7 @@ testEach([
   }
   amend('dead', { worktree: path.join(root, 'no-worktree') });
   let children           = [];
+  let sentinel;
   const alive = (pid        ) => {
     try { process.kill(pid, 0); } catch (error) {
       if ((error                         ).code === 'ESRCH') return false;
@@ -395,8 +396,12 @@ testEach([
     await retry(() => assert.match(cli('status'), /dead\s+failed/), 8000);
     // The dead supervisor left live descendants behind: the record says so rather than looking finished.
     assert.match(read('dead').summary, /2 descendant process\(es\) still running/);
+    if (recycleSupervisor) {
+      sentinel = spawn(process.execPath, ['-e', 'console.log("ready"); setInterval(() => {}, 1000)'], { windowsHide: true });
+      await new Promise((resolve, reject) => { sentinel.stdout.once('data', resolve); sentinel.once('error', reject); });
+    }
     amend('dead', {
-      ...(recycleSupervisor ? { pid: process.pid, processStartTime: 'reused-supervisor-start-time' } : {}),
+      ...(sentinel ? { pid: sentinel.pid, processStartTime: 'reused-supervisor-start-time' } : {}),
       children: read('dead').children.map((child                                    ) =>
         child.pid === reused ? { ...child, startTime: `${child.startTime}-old` } : child),
     });
@@ -407,9 +412,11 @@ testEach([
     assert.match(result.stdout, /Stopped dead|dead: stopped/);
     await retry(() => assert.equal(alive(matching), false), 3500);
     assert.equal(alive(reused), true);
+    if (sentinel) assert.equal(alive(sentinel.pid), true);
   } finally {
     writeFileSync(trigger, '');
     for (const child of children) if (child > 1 && alive(child)) process.kill(child, 'SIGKILL');
+    if (sentinel?.pid && alive(sentinel.pid)) process.kill(sentinel.pid, 'SIGKILL');
   }
 });
 

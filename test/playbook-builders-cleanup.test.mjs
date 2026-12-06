@@ -160,14 +160,23 @@ testEach(['stop', 'cleanup'], '%s leaves an unrelated process that mentions the 
   }
 });
 
-test('cleanup removes a settled worktree when the exited supervisor PID was recycled by another live process', hostTimeout, () => {
+test('cleanup removes a settled worktree when the exited supervisor PID was recycled by another live process', hostTimeout, async () => {
   const dir = tree('recycled');
   const file = path.join(state, 'builders', run, 'recycled.json');
-  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), pid: process.pid, processStartTime: 'exited' }));
+  const sentinel = spawn(process.execPath, ['-e', 'console.log("ready"); setInterval(() => {}, 1000)'], { cwd: repo, windowsHide: true });
+  const exited = new Promise((resolve) => sentinel.once('close', resolve));
+  try {
+    await new Promise((resolve, reject) => { sentinel.stdout.once('data', resolve); sentinel.once('error', reject); });
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), pid: sentinel.pid, processStartTime: 'exited' }));
 
-  const output = cleanup('cleanup');
-  assert.match(output, /Removed worktree.*recycled/);
-  assert.equal(existsSync(dir), false);
+    const output = cleanup('cleanup');
+    assert.match(output, /Removed worktree.*recycled/);
+    assert.equal(existsSync(dir), false);
+    assert.doesNotThrow(() => process.kill(sentinel.pid ?? 0, 0));
+  } finally {
+    sentinel.kill();
+    await exited;
+  }
 });
 
 test('cleanup reports the actual outcome of a Windows file lock even after release', { timeout: 25_000, skip: !(isWin) }, async () => {

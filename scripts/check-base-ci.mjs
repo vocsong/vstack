@@ -5,9 +5,9 @@
  * on the exact current base commit completed with conclusion `success`.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const SHA_PATTERN = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 const REPO_PATTERN = /^[a-z0-9][a-z0-9-]*\/[a-z0-9_.-]+$/i;
@@ -53,7 +53,7 @@ export function parseArgs(argv) {
   if (!SAFE_REF_PATTERN.test(options.branch) || options.branch.includes('..')) {
     throw new UsageError(`Invalid --branch: ${options.branch}`);
   }
-  if (!options.workflow || /[\r\n\0]/.test(options.workflow)) {
+  if (!options.workflow || options.workflow.startsWith('-') || /[\r\n\0]/.test(options.workflow)) {
     throw new UsageError(`Invalid --workflow: ${options.workflow}`);
   }
   if (options.base !== null && !SHA_PATTERN.test(options.base)) {
@@ -73,7 +73,7 @@ export function evaluateBaseCi(runs, baseSha) {
   const matching = runs
     .filter((run) => run && typeof run === 'object' &&
       typeof run.headSha === 'string' && run.headSha.toLowerCase() === sha &&
-      (run.event === undefined || run.event === 'push'))
+      run.event === 'push')
     .sort((a, b) => {
       const timeDiff = (Date.parse(b.createdAt ?? '') || 0) - (Date.parse(a.createdAt ?? '') || 0);
       if (timeDiff !== 0) return timeDiff;
@@ -174,7 +174,7 @@ export function checkBaseCi(options, execGh = runGh) {
   const runs = execGh([
     'run', 'list',
     '--repo', options.repo,
-    '--workflow', options.workflow,
+    `--workflow=${options.workflow}`,
     '--branch', options.branch,
     '--event', 'push',
     '--commit', baseSha,
@@ -221,6 +221,15 @@ function main(argv) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const isDirectRun = (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync.native(path.resolve(process.argv[1])) === realpathSync.native(fileURLToPath(import.meta.url));
+  } catch {
+    return pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+  }
+})();
+
+if (isDirectRun) {
   main(process.argv.slice(2));
 }

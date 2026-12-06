@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -62,6 +62,12 @@ test('evaluateBaseCi fails closed on missing, pending, stale-commit, and non-pus
   assert.equal(manualOnly.ok, false);
   assert.equal(manualOnly.state, 'missing');
 
+  const missingEvent = evaluateBaseCi([
+    { databaseId: 4, status: 'completed', conclusion: 'success', headSha: shaB, createdAt: '2026-12-06T13:00:00Z' },
+  ], shaB);
+  assert.equal(missingEvent.ok, false);
+  assert.equal(missingEvent.state, 'missing');
+
   const pending = evaluateBaseCi([
     { databaseId: 3, status: 'in_progress', conclusion: null, headSha: shaB, event: 'push', createdAt: '2026-12-06T13:42:12Z' },
   ], shaB);
@@ -120,7 +126,7 @@ test('CLI exits 0 for green base, 1 for red base, and 2 on gh failure', (t) => {
     }
   `);
 
-  const runCli = (mode, extra = []) => spawnSync(process.execPath, [script, '--json', ...extra], {
+  const runCli = (mode, extra = [], entry = script) => spawnSync(process.execPath, [entry, '--json', ...extra], {
     encoding: 'utf8',
     windowsHide: true,
     env: { ...process.env, VSTACK_BASE_CI_GH_SCRIPT: fakeGh, FAKE_GH_MODE: mode },
@@ -133,6 +139,12 @@ test('CLI exits 0 for green base, 1 for red base, and 2 on gh failure', (t) => {
   const red = runCli('red');
   assert.equal(red.status, 1, red.stderr);
   assert.equal(JSON.parse(red.stdout).state, 'red');
+
+  const linkDir = path.join(dir, 'linked-scripts');
+  symlinkSync(path.dirname(script), linkDir, process.platform === 'win32' ? 'junction' : 'dir');
+  const linkedRed = runCli('red', [], path.join(linkDir, path.basename(script)));
+  assert.equal(linkedRed.status, 1, linkedRed.stderr);
+  assert.equal(JSON.parse(linkedRed.stdout).state, 'red');
 
   const errored = runCli('error');
   assert.equal(errored.status, 2);
