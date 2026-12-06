@@ -40,3 +40,20 @@ export function resolveExecutable(command, cwd, env = process.env, { canonical =
   }
   throw new Error(`Executable not found outside the workspace: ${command}`);
 }
+
+/** Resolve npm's JS entry point shipped alongside the active Node runtime, strictly outside the workspace. */
+export function resolveNpmCli(cwd) {
+  const bin = dirname(process.execPath);
+  const candidates = [
+    'node_modules/npm/bin/npm-cli.js',
+    '../lib/node_modules/npm/bin/npm-cli.js',
+    '../share/nodejs/npm/bin/npm-cli.js',
+  ].map(p => resolve(bin, p));
+  for (const candidate of candidates) {
+    try {
+      const { actual, inside } = workspacePath(cwd, candidate, lookupPath);
+      if (!inside && statSync(actual).isFile()) return actual;
+    } catch { /* try next candidate */ }
+  }
+  throw new Error('npm JS entry (npm-cli.js) was not found outside the workspace');
+}

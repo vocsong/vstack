@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve as absolutePath, sep } from 'node:path';
 import { canonicalJSON } from './attest.mjs';
-import { resolveExecutable } from './exec.mjs';
+import { resolveExecutable, resolveNpmCli } from './exec.mjs';
 import { parse as parseTap } from './reports/tap.mjs';
 import { maxReportBytes, parse as parseJunit } from './reports/junit.mjs';
 import { parse as parseJson } from './reports/json.mjs';
@@ -59,6 +59,10 @@ export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime, signal
     try {
       interruption?.throwIfAborted();
       let argv = check.argv;
+      if (argv[0] === 'node' && argv.includes('{npm}')) {
+        const npmEntry = resolveNpmCli(cwd);
+        argv = argv.map(arg => (arg === '{npm}' ? npmEntry : arg));
+      }
       if (argv.some(arg => arg.includes('{report}'))) {
         reportDir = mkdtempSync(join(absolutePath(tmpDir), 'report-'));
         reportPath = join(reportDir, 'report');

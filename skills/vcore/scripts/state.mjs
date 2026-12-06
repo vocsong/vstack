@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { appendFileSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const modernState = '.vstack-state';
 export const legacyState = '.vocs-code/playbooks';
@@ -30,7 +30,13 @@ export function excludeState(common, name) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+const isDirectRun = (() => {
+  if (!process.argv[1]) return false;
+  try { return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url)); }
+  catch { return pathToFileURL(resolve(process.argv[1])).href === import.meta.url; }
+})();
+
+if (isDirectRun) {
   const args = process.argv.slice(2);
   if (args.length && (args.length !== 1 || args[0] !== '--prepare')) {
     throw new Error('Usage: node state.mjs [--prepare]');

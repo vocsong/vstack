@@ -60,14 +60,23 @@ function sampleRepoFixture(t, { withPython = false, withAuth = false } = {}) {
   return { root, protectedRepo, workspace, stateRoot, base, candidate, git };
 }
 
-test('OB-14 & OB-03: discovery detects Node + Python and puts the preset question first with a recommendation', t => {
+test('OB-14 & OB-03: discovery detects Node + Python, skips nested worktrees, emits portable {npm} argv, and puts preset first', t => {
   const f = sampleRepoFixture(t, { withPython: true, withAuth: true });
+  mkdirSync(join(f.workspace, '.claude', 'worktrees', 'agent-1', 'src', 'payments'), { recursive: true });
+  writeFileSync(join(f.workspace, '.claude', 'worktrees', 'agent-1', 'src', 'payments', 'ignore.js'), 'export const x = 1;\n');
+  mkdirSync(join(f.workspace, '.vocs-code', 'worktrees', 'wt-1'), { recursive: true });
+  writeFileSync(join(f.workspace, '.vocs-code', 'worktrees', 'wt-1', 'AGENTS.md'), '# ignore\n');
+
   const discovery = discoverRepo(f.workspace);
   assert.deepEqual(discovery.languages, ['node', 'python']);
-  assert.ok(discovery.checks.some(c => c.id === 'npm.lint'));
+  const lint = discovery.checks.find(c => c.id === 'npm.lint');
+  assert.ok(lint);
+  assert.deepEqual(lint.argv, ['node', '{npm}', 'run', 'lint']);
   assert.ok(discovery.checks.some(c => c.id === 'npm.test'));
   assert.ok(discovery.checks.some(c => c.id === 'python.pytest'));
   assert.ok(discovery.riskyAreas.some(a => a.id === 'auth'));
+  assert.equal(discovery.riskyAreas.some(a => a.id === 'critical'), false, 'nested .claude/worktrees must not pollute riskyAreas');
+  assert.equal(discovery.instructionFiles.some(p => p.includes('worktrees/')), false, 'nested worktrees must not pollute instructionFiles');
 
   // Question 1 MUST offer light / standard / strict with a recommendation from discovery (OB-14).
   const questions = grillQuestions(discovery);

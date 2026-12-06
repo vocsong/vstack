@@ -1,4 +1,4 @@
-import { resolveExecutable } from '../exec.mjs';
+import { resolveExecutable, resolveNpmCli } from '../exec.mjs';
 import { assertCommit, git, snapshot, withGitRun, workspaceRoot } from '../git.mjs';
 import { advisoryReasonCodes } from '../gate.mjs';
 import { preparePlan, reportExitCode, verifyCandidate } from '../verify.mjs';
@@ -25,7 +25,12 @@ function checkExecutable(check, cwd) {
   if (check?.source !== 'run') return null;
   const command = check.argv?.[0];
   if (!approvedExecutable(command)) return 'UNAPPROVED_EXECUTABLE_FORM';
-  if (command === 'node') return null;
+  if (command === 'node') {
+    if (check.argv?.includes('{npm}')) {
+      try { resolveNpmCli(cwd); } catch { return 'EXECUTABLE_UNAVAILABLE'; }
+    }
+    return null;
+  }
   try {
     const resolved = resolveExecutable(command, cwd, process.env);
     if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(resolved)) return 'SHELL_SHIM_UNSUPPORTED';
