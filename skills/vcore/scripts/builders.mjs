@@ -678,7 +678,9 @@ async function stopRecorded(record, dryRun, recent) {
   const timeout = stopTimeout;
   let snapshot = recent ?? processSnapshot(undefined, timeout);
   const supervisor = snapshot.find(({ pid }) => pid === record.pid);
-  if (supervisor && supervisor.startTime !== record.processStartTime) throw new Error('PID start time differs; process was not stopped');
+  if (pendingStatus(record) && supervisor && supervisor.startTime !== record.processStartTime) {
+    throw new Error('PID start time differs; process was not stopped');
+  }
   const roots = processRoots(record);
   const stopped = new Map();
   // A fresh snapshot each pass also catches children a parent spawned while its tree was stopping.
