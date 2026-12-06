@@ -123,7 +123,11 @@
         "test/hooks.test.mjs",
         "test/packaging.test.mjs",
         "test/hosted-ci.test.mjs",
-        "test/verify.test.mjs"
+        "test/verify.test.mjs",
+        "test/tripwire.test.mjs",
+        "test/history.test.mjs",
+        "test/check-base-ci.test.mjs",
+        "scripts/check-base-ci.mjs"
       ],
       "level": "V1",
       "require": [
@@ -144,9 +148,15 @@
         "src/task.mjs",
         "src/starter.mjs",
         "src/attest.mjs",
+        "src/carry.mjs",
+        "src/fingerprint.mjs",
         "src/gate.mjs",
         "src/verify.mjs",
         "src/exit.mjs",
+        "src/hooks/pre-push.mjs",
+        "src/workflow/run.mjs",
+        "src/workflow/controller.mjs",
+        "scripts/check-base-ci.mjs",
         "cli/**",
         "policies/starter.json",
         "schemas/**",
