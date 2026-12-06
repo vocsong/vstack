@@ -160,6 +160,16 @@ testEach(['stop', 'cleanup'], '%s leaves an unrelated process that mentions the 
   }
 });
 
+test('cleanup removes a settled worktree when the exited supervisor PID was recycled by another live process', hostTimeout, () => {
+  const dir = tree('recycled');
+  const file = path.join(state, 'builders', run, 'recycled.json');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), pid: process.pid, processStartTime: 'exited' }));
+
+  const output = cleanup('cleanup');
+  assert.match(output, /Removed worktree.*recycled/);
+  assert.equal(existsSync(dir), false);
+});
+
 test('cleanup reports the actual outcome of a Windows file lock even after release', { timeout: 25_000, skip: !(isWin) }, async () => {
   const dir = tree('locked');
   const report = `partially removed (files in use): ${dir} — delete the remaining files by hand`;

@@ -29,8 +29,15 @@ function invoke(subcommand        , ...args          ) {
 function cli(subcommand        , ...args          ) {
   const result = invoke(subcommand, ...args);
   assert.equal(result.stderr, '', result.error?.message);
-  assert.equal(result.status, 0);
+  assert.equal(result.status, 0, result.error?.message ?? `signal=${result.signal} stdout=${result.stdout}`);
   return result.stdout.trim();
+}
+
+async function waitForHarness(id        ) {
+  await retry(() => {
+    assert.match(cli('status'), new RegExp(`${id}\\s+running`));
+    assert.ok(read(id).children.length > 0, `Expected ${id} harness child to be recorded`);
+  }, 5000);
 }
 
 function file(id        ) {
@@ -217,7 +224,7 @@ test('counts a new live descendant as activity for a silent log, but still stall
       const worker = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
       fs.writeFileSync(${JSON.stringify(pidFile)}, String(worker.pid)); setInterval(() => {}, 1000); }, 20);`, '60');
   // First poll records the harness itself; from here on the process tree is the baseline.
-  assert.match(cli('status'), /hang\s+running/);
+  await waitForHarness('hang');
   const quiet = new Date(Date.now() - 16 * 60_000);
   amend('hang', { logGrewAt: quiet.toISOString() });
   utimesSync(log, quiet, quiet);
@@ -234,10 +241,10 @@ test('counts a new live descendant as activity for a silent log, but still stall
   assert.ok((read('hang').summary).includes('15 minutes'));
 });
 
-testEach(['quiet', 'estimate'], 'stalls a live builder at the %s threshold', { timeout: 10_000 }, (reason) => {
+testEach(['quiet', 'estimate'], 'stalls a live builder at the %s threshold', { timeout: 10_000 }, async (reason) => {
   const log = start('hang', 'setInterval(() => {}, 1000)');
   // Record the harness process first, so the stall check sees no new descendants.
-  assert.match(cli('status'), /hang\s+running/);
+  await waitForHarness('hang');
   const old = new Date(Date.now() - (reason === 'quiet' ? 15 : 17) * 60_000 - 5000);
   amend('hang', { startedAt: old.toISOString(), ...(reason === 'quiet' ? { logGrewAt: old.toISOString(), estimateMinutes: 30 } : {}) });
   utimesSync(log, old, old);
@@ -318,25 +325,33 @@ testEach(['done', 'failed'], 'reports stalled once and tracks the live builder u
       }
     }, 10);`);
   // Record the harness process first, so the stall check sees no new descendants.
-  assert.match(cli('status'), /hang\s+running/);
+  await waitForHarness('hang');
   amend('hang', { logGrewAt: new Date(Date.now() - 16 * 60_000).toISOString() });
   assert.match(cli('watch'), /hang\s+stalled/);
   const watcher = spawn(process.execPath, [script, 'watch', '--state', state, '--run', run, '--interval-min', '0.002']);
-  const exited = new Promise((resolve) => watcher.once('close', resolve));
+  const exited = new Promise((resolve) => watcher.once('close', (code, signal) => resolve({ code, signal })));
   let output = '';
+  let errors = '';
+  watcher.stderr.on('data', (chunk) => { errors += chunk; });
   watcher.stdout.on('data', (chunk) => {
     output += chunk;
     if (output.includes('Polling every') && !existsSync(trigger)) writeFileSync(trigger, '');
   });
   try {
-    assert.equal(await exited, 0);
+    const { code, signal } = await exited;
+    assert.equal(code, 0, `signal=${signal} stderr=${errors} stdout=${output}`);
     assert.equal((output.match(new RegExp(`hang\\s+${outcome}`, 'g'))).length, 1);
     assert.doesNotMatch(output, /hang\s+stalled|all settled/);
     assert.equal(cli('watch'), 'all settled');
   } finally { watcher.kill(); }
 });
 
-testEach(['stop', 'cleanup'], '%s stops only recorded children with matching start times after the supervisor exits', { timeout: 30_000 }, async (action) => {
+testEach([
+  { action: 'stop', recycleSupervisor: false },
+  { action: 'cleanup', recycleSupervisor: false },
+  { action: 'stop', recycleSupervisor: true },
+  { action: 'cleanup', recycleSupervisor: true },
+], '$action stops only recorded children with matching start times after the supervisor exits (recycled supervisor PID: $recycleSupervisor)', { timeout: 30_000 }, async ({ action, recycleSupervisor }) => {
   const trigger = path.join(root, 'finish');
   const pidFile = path.join(root, 'children.json');
   start('dead', `const { spawn } = require('node:child_process');
@@ -380,8 +395,11 @@ testEach(['stop', 'cleanup'], '%s stops only recorded children with matching sta
     await retry(() => assert.match(cli('status'), /dead\s+failed/), 8000);
     // The dead supervisor left live descendants behind: the record says so rather than looking finished.
     assert.match(read('dead').summary, /2 descendant process\(es\) still running/);
-    amend('dead', { children: read('dead').children.map((child                                    ) =>
-      child.pid === reused ? { ...child, startTime: `${child.startTime}-old` } : child) });
+    amend('dead', {
+      ...(recycleSupervisor ? { pid: process.pid, processStartTime: 'reused-supervisor-start-time' } : {}),
+      children: read('dead').children.map((child                                    ) =>
+        child.pid === reused ? { ...child, startTime: `${child.startTime}-old` } : child),
+    });
     assert.equal(alive(matching), true);
     assert.equal(alive(reused), true);
     const result = action === 'stop' ? invoke(action, '--id', 'dead') : invoke(action);
@@ -417,7 +435,7 @@ test('stop kills descendants spawned since the last poll, deepest first, so noth
   };
   let tree           = [];
   try {
-    assert.match(cli('status'), /hang\s+running/);
+    await waitForHarness('hang');
     const recorded = read('hang').children.map((child                 ) => child.pid);
     writeFileSync(trigger, '');
     await retry(() => assert.equal(existsSync(pidFile) && readFileSync(pidFile, 'utf8').length > 0, true), 5000);

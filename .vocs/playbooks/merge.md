@@ -31,6 +31,15 @@ merge. Squash-merge into `main` when all of these hold:
 
 Every other change merges on 1 and 2 alone.
 
+## Readiness command
+
+Before merging any PR that is not itself a fix-forward or revert recovering a red `main`, run:
+
+    node scripts/check-base-ci.mjs
+
+It verifies that the latest `push` run of `ci.yml` on the exact current `main` commit succeeded.
+Exit 0 means `main` is green; any non-zero exit holds unrelated PRs until `main` recovers.
+
 ## Hosted CI
 
 Dispatch `AEVF self-check` with `gh workflow run ci.yml --repo vocsong/vstack --ref <branch>`.
@@ -41,11 +50,14 @@ Wait for ubuntu, windows and macos to be green at the verified head.
 - Changes to `LICENSE` or the v1.0 specification PDF.
 - Anything that publishes: `npm publish`, release tags, GitHub releases.
 - Changes to `.github/workflows/**` that remove an OS from the matrix or a step from the self-check.
+- Any unrelated PR when `node scripts/check-base-ci.mjs` is non-zero (`main` is red, pending, or
+  unverified).
 
 ## After merge
 
 The push to `main` runs the full 3-OS self-check; nobody waits on it. Check it before the next
-merge — if it's red, fixing `main` comes before anything else (fix forward or revert).
+merge with `node scripts/check-base-ci.mjs` — if it's red, fixing `main` comes before anything else
+(fix forward or revert).
 
 Delete the merged branch, remove the slice worktree, and rebase the next ready slices on `main`.
 
