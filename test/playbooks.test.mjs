@@ -102,12 +102,14 @@ describe('bundled v* playbook skills', hostTimeout, () => {
     assert.ok((text).includes('Do not advance an incomplete review'));
   });
 
-  test('routes the small and large vfeature paths through builder dispatch', () => {
+  test('routes single-slice vfeature paths to the lead and multi-slice large runs through builder dispatch', () => {
     const text = readFileSync(path.join(skillsDir, 'vfeature', 'SKILL.md'), 'utf8');
-    for (const size of ['Small', 'Large']) {
-      const section = text.split(new RegExp(`^## .*${size} path`, 'm'))[1]?.split(/^## /m)[0];
-      assert.ok((section).includes('[Dispatch a builder](#dispatch-builders)'));
-    }
+    const small = text.split(/^## .*Small path/m)[1]?.split(/^## /m)[0];
+    const large = text.split(/^## .*Large path/m)[1]?.split(/^## /m)[0];
+    assert.match(small, /single slice/i);
+    assert.match(small, /no builder/i);
+    assert.ok((large).includes('[Dispatch a builder](#dispatch-builders)'));
+    assert.match(large, /two or more independent slices/i);
   });
 
   test('keeps integrated acceptance separate from slice merges', () => {
@@ -167,17 +169,17 @@ describe('bundled v* playbook skills', hostTimeout, () => {
     assert.ok((dispatch).includes('**Gate: builder unavailable.**'));
   });
 
-  test('routes vfeature follow-ups to a builder in the existing worktree', () => {
+  test('routes routine vfeature fixes to the lead and large reworks through resumed builders', () => {
     const text = readFileSync(path.join(skillsDir, 'vfeature', 'SKILL.md'), 'utf8');
     const dispatch = text.split(/^## Dispatch builders\r?$/m)[1]?.split(/^## /m)[0];
     const rule = dispatch?.match(/^\d+\. \*\*Re-dispatch\.\*\*[^\r\n]*(?:\r?\n {3}[^\r\n]*)*/m)?.[0].replace(/\s+/g, ' ') ?? '';
     assert.ok((rule).includes('NOT VERIFIED'));
-    assert.ok((rule).includes('a blocking review finding or a builder question'));
-    assert.ok((rule).includes('a fresh run with the same configured builder on the same branch and worktree'));
+    assert.ok((rule).includes('rebases, conflict resolution, and routine review or verify fixes'));
+    assert.ok((rule).includes('builders.mjs resume-id'));
     assert.ok((rule).includes('the original brief path'));
     assert.ok((rule).includes('the exact findings and failing commands'));
     assert.ok((rule).includes('Resume a harness subagent instead if it supports resuming'));
-    assert.ok((rule).includes('The lead still does not edit the feature code'));
+    assert.ok((text).includes('unreported'));
   });
 
   test('tells the lead how to answer status requests and stop a prior attempt', () => {
@@ -190,7 +192,7 @@ describe('bundled v* playbook skills', hostTimeout, () => {
     const feature = readFileSync(path.join(skillsDir, 'vfeature', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
     const merge = readFileSync(path.join(skillsDir, 'vmerge', 'SKILL.md'), 'utf8').split('## 6. After merge')[1];
     assert.equal(existsSync(path.join(skillsDir, 'vcore', 'scripts', 'builders.mjs')), true);
-    for (const action of ['start', 'status', 'watch', 'cleanup', 'sweep']) {
+    for (const action of ['start', 'status', 'watch', 'resume-id', 'cleanup', 'sweep']) {
       assert.ok((feature).includes(`node <skills>/vcore/scripts/builders.mjs ${action}`));
     }
     assert.ok((feature).includes('At the start of every turn'));

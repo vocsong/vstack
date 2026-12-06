@@ -157,3 +157,27 @@ test('pi builder-wake wakes lead with followUp when a watched builder finishes',
     assert.equal(statuses.at(-1)?.[1], undefined);
   }, 15_000);
 });
+
+test('pi builder-wake wakes lead when a watched builder settles unreported', async t => {
+  const { state, setup } = await createEnv(t);
+  const { watch, sent } = setup();
+  const brief = path.join(state, 'brief-unrep.md');
+  const release = path.join(state, 'unrep.release');
+  await writeFile(brief, 'Unreported test builder.');
+  const scriptBody = `const fs = require('node:fs');
+    const wait = setInterval(() => {
+      if (!fs.existsSync(process.argv[1])) return;
+      clearInterval(wait);
+      console.log(JSON.stringify({ type: 'turn_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Done without status write.' }] } }));
+    }, 25);`;
+  await cli('start', '--state', state, '--run', run, '--id', 'unrep-1', '--slice', 'S6', '--worktree', state,
+    '--branch', 'test/unrep-1', '--base', 'main', '--harness', 'pi', '--model', 'offline', '--thinking', 'off',
+    '--estimate', '0.02', '--brief', brief, '--log', path.join(state, 'logs', 'unrep-1.log'),
+    '--', node, '-e', scriptBody, release);
+  assert.equal(watch('w-unrep', { state, run }).content[0].text, `Watching builder run ${run}.`);
+  await writeFile(release, 'go');
+  await waitFor(() => {
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].msg.content, /unrep-1\tunreported\t/);
+  }, 20_000);
+});

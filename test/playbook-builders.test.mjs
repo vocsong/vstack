@@ -431,6 +431,37 @@ test('stop kills descendants spawned since the last poll, deepest first, so noth
   }
 });
 
+test('settles unreported exit 0 JSON turn as unreported and prints provider resume-id across harnesses', async () => {
+  const piId = '11111111-1111-4111-8111-111111111111';
+  start('unrep', `console.log(JSON.stringify({ type: 'session', id: ${JSON.stringify(piId)} }));
+    console.log(JSON.stringify({ type: 'turn_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Finished cleanly.' }] } }));`);
+  await retry(() => assert.match(cli('status'), /unrep\s+unreported/), 8000);
+  const rec = read('unrep');
+  assert.equal(rec.status, 'unreported');
+  assert.equal(rec.exit.code, 0);
+  assert.equal(rec.exit.final, true);
+  assert.match(rec.summary, /Finished cleanly/);
+  assert.equal(cli('resume-id', '--id', 'unrep').trim(), piId);
+
+  // Plain-text exit 0 without status write settles failed (never unreported) and has no resume-id.
+  start('plain', `console.log('just plain output');`);
+  await retry(() => assert.match(cli('status'), /plain\s+failed/), 8000);
+  assert.equal(invoke('resume-id', '--id', 'plain').status, 1);
+
+  // Mid-turn Claude and Codex JSON logs expose their UUID resume IDs once a message/item is recorded.
+  const claudeId = '22222222-2222-4222-8222-222222222222';
+  start('claude-mid', `console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: ${JSON.stringify(claudeId)} }));
+    console.log(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'working' }] } }));`);
+  await retry(() => assert.match(cli('status'), /claude-mid\s+failed/), 8000);
+  assert.equal(cli('resume-id', '--id', 'claude-mid').trim(), claudeId);
+
+  const codexId = '33333333-3333-4333-8333-333333333333';
+  start('codex-mid', `console.log(JSON.stringify({ type: 'thread.started', thread_id: ${JSON.stringify(codexId)} }));
+    console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'step 1' } }));`);
+  await retry(() => assert.match(cli('status'), /codex-mid\s+failed/), 8000);
+  assert.equal(cli('resume-id', '--id', 'codex-mid').trim(), codexId);
+});
+
 testEach([['--help'], ['cleanup', '--help']], 'prints usage without requiring state or run: %s', (...args) => {
   const result = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', windowsHide: true });
   assert.ok((result.stdout).includes('Usage:'));
