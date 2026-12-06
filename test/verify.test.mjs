@@ -555,8 +555,9 @@ test('verify forwards optional files and runner key, and refuses workspace log p
 });
 
 test('command validation, version and help use the vstack surface', () => {
+  const expectedVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
   const invoke = (...args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
-  assert.equal(invoke('--version').stdout.trim(), '0.2.0');
+  assert.equal(invoke('--version').stdout.trim(), expectedVersion);
   assert.match(invoke('--help').stdout, /vstack/);
   for (const name of ['attest', 'gate', 'replay']) {
     const proc = invoke(name);

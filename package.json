@@ -1,6 +1,6 @@
 {
   "name": "vstack",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "license": "MIT",
   "files": ["cli", "src", "schemas", "standards", "policies", "skills", "docs", "examples", "LICENSE", "README.md"],

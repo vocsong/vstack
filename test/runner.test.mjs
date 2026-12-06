@@ -199,6 +199,11 @@ test('AC-08: node resolves to execPath; Windows shims from PATH and argv paths a
   const result = await executeCheck(check('exit', ['node', '-e', '']), { ...ctx, env: {} });
   assert.equal(result.status, 'PASS');
   assert.deepEqual(result.executable, { argv0: 'node', resolved: process.execPath });
+
+  // Portable {npm} placeholder expands to external npm-cli.js under node without shell shims.
+  const npmResult = await executeCheck(check('exit', ['node', '{npm}', '--version']), ctx);
+  assert.equal(npmResult.status, 'PASS');
+  assert.deepEqual(npmResult.executable, { argv0: 'node', resolved: process.execPath });
 });
 
 test('JSON load-failure inventory is stable across checkout roots', async t => {

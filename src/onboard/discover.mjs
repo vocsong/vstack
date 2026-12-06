@@ -1,7 +1,8 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { resolveNpmCli } from '../exec.mjs';
 import { git, withGitRun, workspaceRoot } from '../git.mjs';
-import { parseJSON, requireOutside } from '../policy.mjs';
+import { parseJSON } from '../policy.mjs';
 
 const npmScriptOrder = [
   ['lint', ['lint']],
@@ -17,15 +18,13 @@ const riskyMatchers = [
   { id: 'critical', pattern: /(?:^|\/)(?:sandbox|isolation|payments|safety-critical)(?:\/|$)/i, level: 'V4', ci: 'required' },
 ];
 
-function npmCliPath(cwd) {
-  const bin = dirname(process.execPath);
-  const candidates = [
-    'node_modules/npm/bin/npm-cli.js',
-    '../lib/node_modules/npm/bin/npm-cli.js',
-    '../share/nodejs/npm/bin/npm-cli.js',
-  ].map(p => resolve(bin, p));
-  const found = candidates.find(p => statSync(p, { throwIfNoEntry: false })?.isFile());
-  return found ? requireOutside(cwd, found) : null;
+const ignoredDirs = new Set([
+  '.git', 'node_modules', '.venv', 'venv', '__pycache__', 'dist', 'build', 'out',
+  'target', 'coverage', 'release', '.cache', '.vstack-state', '.vocs-code', '.worktrees',
+]);
+
+function hasNpmCli(cwd) {
+  try { resolveNpmCli(cwd); return true; } catch { return false; }
 }
 
 function walkFiles(root, maxDepth = 4) {
@@ -35,10 +34,15 @@ function walkFiles(root, maxDepth = 4) {
     let entries;
     try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const entry of entries) {
-      if (['.git', 'node_modules', '.venv', 'venv', '__pycache__', 'dist', 'build', 'target', '.vstack-state'].includes(entry.name)) continue;
+      if (ignoredDirs.has(entry.name)) continue;
       const full = join(dir, entry.name);
-      if (entry.isDirectory()) visit(full, depth + 1);
-      else if (entry.isFile()) files.push(relative(root, full).replaceAll('\\', '/'));
+      const rel = relative(root, full).replaceAll('\\', '/');
+      if (entry.isDirectory()) {
+        if (entry.name === 'worktrees' && /^\.[^/]+\//.test(rel)) continue;
+        visit(full, depth + 1);
+      } else if (entry.isFile()) {
+        files.push(rel);
+      }
     }
   }
   visit(root, 0);
@@ -72,7 +76,7 @@ function parseNodeScripts(cwd, rootFiles) {
   const scriptsObj = manifest && typeof manifest.scripts === 'object' && !Array.isArray(manifest.scripts) ? manifest.scripts : {};
   const names = npmScriptOrder.map(([n]) => n).filter(n => typeof scriptsObj[n] === 'string' && scriptsObj[n].trim());
   const selected = names.includes('typecheck') ? names.filter(n => n !== 'types') : names;
-  const npmCli = npmCliPath(cwd);
+  const npmAvailable = hasNpmCli(cwd);
   const checks = [];
   for (const [name, kinds] of npmScriptOrder) {
     if (!selected.includes(name)) continue;
@@ -85,8 +89,8 @@ function parseNodeScripts(cwd, rootFiles) {
     if (isNodeTest) {
       argv = ['node', '--test', ...cmd.replace(/^node\s+--test\s*/, '').split(/\s+/).filter(Boolean)];
       report = 'tap';
-    } else if (npmCli) {
-      argv = ['node', npmCli, 'run', name];
+    } else if (npmAvailable) {
+      argv = ['node', '{npm}', 'run', name];
       if (isTest) {
         // Exit-only npm test wrappers use build kind so policy validation succeeds cleanly unless a parsed test report is configured.
         finalKinds = ['build'];
