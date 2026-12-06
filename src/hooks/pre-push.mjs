@@ -42,10 +42,14 @@ export async function runPrePush({ cwd, baseRef = 'origin/main', candidate, poli
   const prepared = await preparePlan({
     cwd: root, base, candidate: head, policyFile, policySha256, policyFromBase, taskFile, taskSha256, available, allowStarter: true,
   });
+  // Protected-path changes are enforced at merge/gate time; pre-push still allows
+  // pushing a PR branch for human review (including initial onboarding PRs) while
+  // running all cheap checks on the candidate.
+  const violations = (prepared.plan?.violations ?? []).filter(v => v.code !== 'PROTECTED_PATH');
   const blocking = [
     ...prepared.reasons.filter(r => !advisoryReasonCodes.has(r.code)),
     ...(prepared.plan?.errors ?? []),
-    ...(prepared.plan?.violations ?? []),
+    ...violations,
   ];
   if (!prepared.plan || blocking.length) {
     return { ok: false, checks: [], reasons: blocking, binding: prepared.binding };

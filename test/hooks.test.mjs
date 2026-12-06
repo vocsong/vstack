@@ -291,3 +291,60 @@ test('OB-16 (hooks): pre-push in advisory starter mode skips exit-only test runn
   assert.equal(res.ok, true);
   assert.deepEqual(res.checks.map(c => c.id), ['npm-lint', 'npm-build']);
 });
+
+test('OB-16 (hooks): pre-push allows pushing protected-path PR branches while still running cheap checks', async t => {
+  const f = controllerFixture(t);
+  const protectedPolicy = {
+    version: 2,
+    protected: ['.vstack/**'],
+    rules: [],
+    fallback: { id: 'default', level: 'V0', require: ['lint', 'unit'] },
+    checks: [
+      { id: 'lint', kinds: ['lint'], level: 'V0', source: 'run', inputs: ['app.js'],
+        argv: ['node', '-e', 'process.exit(0)'], timeoutMs: 10000, report: 'exit' },
+      { id: 'unit', kinds: ['unit'], level: 'V0', source: 'run', inputs: ['app.js', 'unit.test.mjs'],
+        argv: ['node', '--test', 'unit.test.mjs'], timeoutMs: 10000, report: 'tap', minTests: 1 },
+    ],
+    keys: [],
+  };
+  const policyPath = join(f.root, 'protected-policy.json');
+  const policyBytes = JSON.stringify(protectedPolicy);
+  writeFileSync(policyPath, policyBytes);
+  mkdirSync(join(f.workspace, '.vstack'), { recursive: true });
+  writeFileSync(join(f.workspace, '.vstack', 'policy.json'), policyBytes);
+  f.commit(f.workspace, 'add protected policy');
+
+  const ok = await runPrePush({
+    cwd: f.workspace,
+    baseRef: 'origin/main',
+    policyFile: policyPath,
+    policySha256: hash(policyBytes),
+    taskFile: f.cfg.task.file,
+    taskSha256: f.cfg.task.sha256,
+  });
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.checks.map(c => c.id), ['lint']);
+
+  // Out-of-scope violations still block push.
+  const narrowTask = {
+    version: 2,
+    id: 'narrow-task',
+    implementer: { id: 'builder', family: 'fixture' },
+    level: 'V0',
+    scope: { include: ['app.js'] },
+    criteria: [{ id: 'c1', description: 'checks pass', checks: ['lint', 'unit'] }],
+  };
+  const narrowPath = join(f.root, 'narrow-task.json');
+  const narrowBytes = JSON.stringify(narrowTask);
+  writeFileSync(narrowPath, narrowBytes);
+  const blocked = await runPrePush({
+    cwd: f.workspace,
+    baseRef: 'origin/main',
+    policyFile: policyPath,
+    policySha256: hash(policyBytes),
+    taskFile: narrowPath,
+    taskSha256: hash(narrowBytes),
+  });
+  assert.equal(blocked.ok, false);
+  assert.ok(blocked.reasons.some(r => r.code === 'OUT_OF_SCOPE'));
+});
