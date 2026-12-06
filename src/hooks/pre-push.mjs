@@ -7,6 +7,7 @@ import { assertCommit, git, withGitRun, workspaceRoot } from '../git.mjs';
 import { advisoryReasonCodes } from '../gate.mjs';
 import { requireOutside } from '../policy.mjs';
 import { executeCheck } from '../runner.mjs';
+import { starterTestCheckIds } from '../starter.mjs';
 import { preparePlan } from '../verify.mjs';
 
 const cheapKinds = new Set(['build', 'lint', 'types']);
@@ -52,6 +53,7 @@ export async function runPrePush({ cwd, baseRef = 'origin/main', candidate, poli
   const cheap = prepared.plan.checks.filter(check =>
     check.source === 'run' &&
     !check.requiresAttestation &&
+    !(prepared.profile === 'starter' && starterTestCheckIds.has(check.id)) &&
     Array.isArray(check.kinds) &&
     check.kinds.length > 0 &&
     check.kinds.every(kind => cheapKinds.has(kind)));
