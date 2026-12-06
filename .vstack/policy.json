@@ -23,7 +23,7 @@
       "timeoutMs": 30000,
       "report": "exit",
       "description": "Syntax-check every .mjs module under cli/, src/, and scripts/.",
-      "rationale": "Zero-dependency ESM repo with no build step; syntax checking is the static baseline."
+      "rationale": "Zero-dependency ESM repo with no build step or separate typechecker/linter; syntax checking is the static baseline satisfying V1 static kinds."
     },
     {
       "id": "docs.test",
@@ -114,8 +114,16 @@
         ".claude-plugin/**",
         ".github/**",
         "test/playbook-builders*.test.mjs",
+        "test/playbook-engine.test.mjs",
+        "test/pi-builder-wake.test.mjs",
         "test/replay.test.mjs",
-        "test/workspace-path.test.mjs"
+        "test/workspace-path.test.mjs",
+        "test/runner.test.mjs",
+        "test/inventory.test.mjs",
+        "test/hooks.test.mjs",
+        "test/packaging.test.mjs",
+        "test/hosted-ci.test.mjs",
+        "test/verify.test.mjs"
       ],
       "level": "V1",
       "require": [
@@ -124,7 +132,7 @@
         "demo.run"
       ],
       "ci": "required",
-      "description": "Platform-sensitive path, process, Git, packaging, and CI changes.",
+      "description": "Platform-sensitive path, process, Git, packaging, CI, and process/path test changes.",
       "rationale": "Matches merge.md: requires 3-OS AEVF self-check on ubuntu, windows, and macos."
     },
     {
@@ -132,10 +140,15 @@
       "paths": [
         "src/policy.mjs",
         "src/plan.mjs",
+        "src/glob.mjs",
+        "src/task.mjs",
+        "src/starter.mjs",
         "src/attest.mjs",
         "src/gate.mjs",
         "src/verify.mjs",
         "src/exit.mjs",
+        "cli/**",
+        "policies/starter.json",
         "schemas/**",
         ".vstack/**"
       ],
@@ -145,8 +158,8 @@
         "unit.test",
         "demo.run"
       ],
-      "ci": "suggested",
-      "description": "Policy loading, planning, attestation verification, gate decisions, and exit codes.",
+      "ci": "none",
+      "description": "Policy loading, glob matching, planning, attestation verification, gate decisions, and exit codes.",
       "rationale": "Matches standards.md high-risk blast-radius paths."
     },
     {
