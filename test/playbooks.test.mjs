@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const skillsDir = path.join(root, 'skills');
-const overlayDir = path.join(root, '.vocs', 'playbooks');
+const overlayDir = path.join(root, '.vstack');
 
 const PLAYBOOKS = ['vbugfix', 'vfeature', 'vredesign', 'vrefactor'];
 const FULL_CORE_READERS = [...PLAYBOOKS, 'varchitect'];

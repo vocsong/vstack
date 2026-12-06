@@ -1,0 +1,211 @@
+{
+  "version": 2,
+  "protected": [
+    ".vstack/**"
+  ],
+  "independence": {
+    "agentReviewMaxLevel": "V2"
+  },
+  "checks": [
+    {
+      "id": "syntax.check",
+      "kinds": [
+        "build",
+        "lint",
+        "types"
+      ],
+      "level": "V0",
+      "source": "run",
+      "argv": [
+        "node",
+        "scripts/check-syntax.mjs"
+      ],
+      "timeoutMs": 30000,
+      "report": "exit",
+      "description": "Syntax-check every .mjs module under cli/, src/, and scripts/.",
+      "rationale": "Zero-dependency ESM repo with no build step or separate typechecker/linter; syntax checking is the static baseline satisfying V1 static kinds."
+    },
+    {
+      "id": "docs.test",
+      "kinds": [
+        "unit"
+      ],
+      "level": "V0",
+      "source": "run",
+      "argv": [
+        "node",
+        "--test",
+        "test/docs.test.mjs",
+        "test/playbooks.test.mjs"
+      ],
+      "timeoutMs": 60000,
+      "report": "tap",
+      "minTests": 1,
+      "description": "Verify doc links, CLI help examples, and playbook/overlay structure.",
+      "rationale": "Fast check for prose-only documentation changes."
+    },
+    {
+      "id": "demo.run",
+      "kinds": [
+        "build"
+      ],
+      "level": "V1",
+      "source": "run",
+      "argv": [
+        "node",
+        "examples/demo.mjs"
+      ],
+      "timeoutMs": 60000,
+      "report": "exit",
+      "description": "Run the end-to-end vstack CLI demo.",
+      "rationale": "Exercises the CLI runtime surface on pass and fail cases."
+    },
+    {
+      "id": "unit.test",
+      "kinds": [
+        "unit",
+        "regression",
+        "integration",
+        "contract",
+        "negative"
+      ],
+      "level": "V1",
+      "source": "run",
+      "argv": [
+        "node",
+        "--test"
+      ],
+      "timeoutMs": 900000,
+      "report": "tap",
+      "minTests": 1,
+      "description": "Run the full node:test suite with TAP counts.",
+      "rationale": "Covers unit, regression, schema contract, and fail-closed negative tests."
+    }
+  ],
+  "rules": [
+    {
+      "id": "prose",
+      "paths": [
+        "docs/**/*.md",
+        "README.md"
+      ],
+      "level": "V0",
+      "require": [
+        "docs.test"
+      ],
+      "ci": "none",
+      "description": "Prose-only documentation updates.",
+      "rationale": "Matches feature-map.md: run doc and playbook link tests without full CI."
+    },
+    {
+      "id": "platform-sensitive",
+      "paths": [
+        "src/git.mjs",
+        "src/exec.mjs",
+        "src/workspace-path.mjs",
+        "src/worktree.mjs",
+        "src/runner.mjs",
+        "src/replay.mjs",
+        "src/inventory.mjs",
+        "skills/vcore/scripts/**",
+        "skills/vfeature/pi/**",
+        "package.json",
+        "cli/**",
+        ".claude-plugin/**",
+        ".github/**",
+        "test/playbook-builders*.test.mjs",
+        "test/playbook-engine.test.mjs",
+        "test/pi-builder-wake.test.mjs",
+        "test/replay.test.mjs",
+        "test/workspace-path.test.mjs",
+        "test/runner.test.mjs",
+        "test/inventory.test.mjs",
+        "test/hooks.test.mjs",
+        "test/packaging.test.mjs",
+        "test/hosted-ci.test.mjs",
+        "test/verify.test.mjs",
+        "test/tripwire.test.mjs",
+        "test/history.test.mjs",
+        "test/check-base-ci.test.mjs",
+        "scripts/check-base-ci.mjs"
+      ],
+      "level": "V1",
+      "require": [
+        "syntax.check",
+        "unit.test",
+        "demo.run"
+      ],
+      "ci": "required",
+      "description": "Platform-sensitive path, process, Git, packaging, CI, and process/path test changes.",
+      "rationale": "Matches merge.md: requires 3-OS AEVF self-check on ubuntu, windows, and macos."
+    },
+    {
+      "id": "high-risk",
+      "paths": [
+        "src/policy.mjs",
+        "src/plan.mjs",
+        "src/glob.mjs",
+        "src/task.mjs",
+        "src/starter.mjs",
+        "src/attest.mjs",
+        "src/carry.mjs",
+        "src/fingerprint.mjs",
+        "src/gate.mjs",
+        "src/verify.mjs",
+        "src/exit.mjs",
+        "src/hooks/pre-push.mjs",
+        "src/workflow/run.mjs",
+        "src/workflow/controller.mjs",
+        "scripts/check-base-ci.mjs",
+        "cli/**",
+        "policies/starter.json",
+        "schemas/**",
+        ".vstack/**"
+      ],
+      "level": "V2",
+      "require": [
+        "syntax.check",
+        "unit.test",
+        "demo.run"
+      ],
+      "ci": "none",
+      "description": "Policy loading, glob matching, planning, attestation verification, gate decisions, and exit codes.",
+      "rationale": "Matches standards.md high-risk blast-radius paths."
+    },
+    {
+      "id": "engine-and-skills",
+      "paths": [
+        "src/**",
+        "cli/**",
+        "scripts/**",
+        "skills/**",
+        "standards/**",
+        "policies/**",
+        "examples/**",
+        "test/**"
+      ],
+      "level": "V1",
+      "require": [
+        "syntax.check",
+        "unit.test",
+        "demo.run"
+      ],
+      "ci": "none",
+      "description": "General engine, CLI, scripts, skills, examples, and tests.",
+      "rationale": "Matches feature-map.md L0/L1/L2 verification commands."
+    }
+  ],
+  "fallback": {
+    "id": "fallback",
+    "level": "V1",
+    "require": [
+      "syntax.check",
+      "unit.test",
+      "demo.run"
+    ],
+    "ci": "none",
+    "description": "Default verification floor for unmatched paths.",
+    "rationale": "Fail closed on unexpected paths with full syntax, test, and demo checks."
+  },
+  "keys": []
+}
