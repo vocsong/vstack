@@ -9,7 +9,7 @@
  *  "estimateMinutes":8,"status":"running","log":"/abs/log","endedAt":null,"summary":"",
  *  "logBytes":0,"logGrewAt":"ISO timestamp","children":[{"pid":456,"startTime":"opaque OS token"}]}
  * logGrewAt is the last observed activity: log growth or a new descendant process.
- * Status is running | done | failed | stalled | stopped. The command receives
+ * Status is running | done | failed | stalled | stopped | unreported. The command receives
  * VOCS_BUILDER_STATUS (absolute path). On completion, read the latest JSON and
  * atomically replace it, preserving other fields, setting status to done or failed,
  * endedAt to an ISO timestamp, and summary to a one-line string. Do this before exiting.
@@ -18,11 +18,22 @@
  * optional leadSession, leadCwd and processStartedAt fields when present.
  * Cleanup may record leftover (the worktree path) when Git unregisters a
  * worktree but leaves files behind. This field is for reporting only.
+ * When the harness exits while the record is still running or stalled, the supervisor writes
+ * <id>.exit (it alone writes that file): {code, signal, at, message, error, final, harness} with the
+ * harness's last message (one line), whether it was a provider or turn error, whether it closed a
+ * finished turn of a JSON event stream, and the harness identity (so orphans it left on Windows,
+ * which keep its PID as parent, are still found by status, stop and cleanup). The next status read
+ * settles the record from it and copies the facts into exit: unreported for exit 0 after a
+ * finished final turn with no live descendants (only the builder can say done), otherwise failed.
+ * The file stays until prune removes it with its record.
+ * resume-id --id <id> prints that attempt's provider resume ID from its JSON log (Pi session, Claude
+ * system init, Codex thread.started) so the lead can resume it; it reads the log and writes nothing.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { checkoutForState, excludeState, legacyState, modernState } from './state.mjs';
@@ -30,7 +41,7 @@ import { checkoutForState, excludeState, legacyState, modernState } from './stat
 const windows = process.platform === 'win32';
 const minute = 60_000;
 const script = fileURLToPath(import.meta.url);
-const statuses = new Set(['running', 'done', 'failed', 'stalled', 'stopped']);
+const statuses = new Set(['running', 'done', 'failed', 'stalled', 'stopped', 'unreported']);
 const iso = (time = Date.now()) => new Date(time).toISOString();
 const idPattern = /^[a-z0-9][a-z0-9._-]*$/i;
 const sessionIdEnv = 'VOCS_CODE_SESSION_ID';
@@ -51,14 +62,15 @@ const usage = `Usage: node builders.mjs <command> --state <state folder> --run <
   status
   watch [--interval-min auto|N]
   stop --id <id>
+  resume-id --id <id>
   cleanup [--slice <slice>] [--prune-days 14] [--dry-run]
   sweep [--prune-days 14] [--dry-run]`;
 function parse([action, ...args]) {
   const options = {
     start: 'id slice worktree branch base harness model thinking estimate brief log',
-    status: '', watch: 'interval-min', stop: 'id', cleanup: 'prune-days dry-run slice', sweep: 'prune-days dry-run',
+    status: '', watch: 'interval-min', stop: 'id', 'resume-id': 'id', cleanup: 'prune-days dry-run slice', sweep: 'prune-days dry-run',
   };
-  if (!Object.hasOwn(options, action)) throw new UsageError('Expected start, status, watch, stop, cleanup or sweep.');
+  if (!Object.hasOwn(options, action)) throw new UsageError('Expected start, status, watch, stop, resume-id, cleanup or sweep.');
   const allowed = new Set(`state run ${options[action]}`.trim().split(' '));
   const input = { action };
   while (args.length && args[0] !== '--') {
@@ -68,7 +80,8 @@ function parse([action, ...args]) {
     input[key] = key === 'dry-run' ? true : args.shift();
     if (!input[key] || String(input[key]).startsWith('--')) throw new UsageError(`Missing value for ${flag}`);
   }
-  const required = ['state', 'run', ...(action === 'start' ? options.start.split(' ').filter((key) => key !== 'base') : action === 'stop' ? ['id'] : [])];
+  const required = ['state', 'run', ...(action === 'start' ? options.start.split(' ').filter((key) => key !== 'base') :
+    ['stop', 'resume-id'].includes(action) ? ['id'] : [])];
   for (const key of required) if (!input[key]) throw new UsageError(`Missing --${key}`);
   for (const key of ['run', 'id']) if (input[key] && !validId(input[key])) throw new UsageError(`Invalid --${key}`);
   if (action === 'start' ? args.length < 2 : args.length > 0) throw new UsageError('Only start takes a command after --, and it is required.');
@@ -357,11 +370,192 @@ async function start(input) {
 function supervise() {
   // No shell interpolation: on Windows use an executable or node + a CLI's JS entry, not a .cmd shim.
   process.once('message', ([command, ...args]) => {
+    const started = harnessStartBound();
     const child = spawn(command, args, { stdio: 'inherit', windowsHide: true });
-    child.once('error', (error) => { console.error(`Builder launch failed: ${error.message}`); process.exitCode = 1; });
-    child.once('exit', (code) => { process.exitCode = code ?? 1; });
+    let finished = false;
+    let harness;
+    const finish = (code, signal, launchError) => {
+      if (finished) return;
+      finished = true;
+      process.exitCode = code ?? 1;
+      recordExit(code, signal, launchError, harness);
+    };
+    // Identify the harness while it lives, but write it only with the exit: a live builder may be
+    // rewriting its own status file.
+    child.once('spawn', () => { if (started && validPid(child.pid)) harness = { pid: child.pid, startTime: started }; });
+    child.once('error', (error) => {
+      console.error(`Builder launch failed: ${error.message}`);
+      finish(null, null, `Builder launch failed: ${error.message}`);
+    });
+    child.once('exit', (code, signal) => finish(code, signal));
   });
   process.once('disconnect', () => process.removeAllListeners('message'));
+}
+
+// Exit facts live in <id>.exit, which only the supervisor writes, so no status, stop or builder
+// write can overwrite them. A status read copies them into the record when it settles.
+const exitFile = (file) => file.replace(/\.json$/i, '.exit');
+
+// Every identity a builder's process tree hangs from: the supervisor, recorded descendants and the
+// harness from the exit file (Windows orphans keep its PID as their parent).
+function processRoots(record, exit = readExit(record.file)) {
+  const harness = exit?.harness;
+  return [{ pid: record.pid, startTime: record.processStartTime }, ...recordedChildren(record),
+    ...(validPid(harness?.pid) && typeof harness.startTime === 'string' ? [{ pid: harness.pid, startTime: harness.startTime }] : [])];
+}
+
+function readExit(file) {
+  let exit;
+  try {
+    exit = JSON.parse(fs.readFileSync(exitFile(file), 'utf8'));
+  } catch {
+    return undefined; // No exit facts (or unreadable ones): settle as before, without them.
+  }
+  const valid = exit && typeof exit === 'object' && (exit.code === null || Number.isSafeInteger(exit.code)) &&
+    (exit.signal === null || typeof exit.signal === 'string') && typeof exit.message === 'string';
+  return valid ? exit : undefined;
+}
+
+// Windows keeps an exited harness's PID as its orphans' parent, so recording the harness lets a
+// status read find processes it left behind even when no poll saw them (POSIX reparents them, so
+// it records nothing there). The clock read just before spawn is at or before the real creation
+// time, so everything the harness started still compares as later, and it needs no process query
+// that would keep the supervisor alive in the worktree.
+function harnessStartBound() {
+  return windows ? `windows:${BigInt(Date.now()) * 10_000n + 621355968000000000n}` : undefined;
+}
+
+// Facts only: the record stays pending, so a concurrent stop or cleanup still decides the outcome.
+function recordExit(code, signal, launchError, harness) {
+  const file = process.env.VOCS_BUILDER_STATUS;
+  if (!file) return;
+  try {
+    const record = readRecord(file);
+    if (!pendingStatus(record)) return; // The builder wrote its own final status.
+    const last = launchError ? { message: oneLine(launchError), error: true, final: true } : finalMessage(record.log);
+    atomicWrite(exitFile(file), { code, signal, at: iso(), ...last, ...(harness ? { harness } : {}) });
+  } catch (error) {
+    console.error(`Builder exit not recorded: ${error.message}`);
+  }
+}
+
+const messageLimit = 300;
+const oneLine = (text) => {
+  const flat = String(text).replace(/\s+/g, ' ').trim();
+  return flat.length > messageLimit ? `${flat.slice(0, messageLimit - 1)}…` : flat;
+};
+const tailLine = (text) => {
+  const flat = String(text).replace(/\s+/g, ' ').trim();
+  return flat.length > messageLimit ? `…${flat.slice(1 - messageLimit)}` : flat;
+};
+
+// What a harness said last, from one event of its JSON stream (Pi, Claude or Codex), or null.
+// final: the event closes a finished turn — Pi stopReason stop, a Claude result, or a Codex agent
+// message whose turn completed. Errors are final too. { marker: true } is newer assistant activity
+// without text (tool calls, a new or truncated turn): any earlier text is not the last word.
+function eventMessage(event, turnCompleted) {
+  const text = (content) => Array.isArray(content) ? content
+    .filter((part) => part?.type === 'text' && typeof part.text === 'string').map((part) => part.text).join('\n').trim() : '';
+  const assistant = (message) => {
+    if (message?.role !== 'assistant') return null;
+    if (['error', 'aborted'].includes(message.stopReason) || (typeof message.errorMessage === 'string' && message.errorMessage)) {
+      return { text: message.errorMessage || `Turn ${message.stopReason}`, error: true, final: true };
+    }
+    const body = text(message.content);
+    // Claude assistant messages carry no stopReason: they are progress, and the result event decides.
+    return body ? { text: body, error: false, final: message.stopReason === 'stop' } : { marker: true };
+  };
+  switch (event?.type) {
+    case 'result': { // Claude stream-json; subtype can say success while is_error is true.
+      const error = event.is_error === true || /^error/.test(event.subtype ?? '');
+      const errors = Array.isArray(event.errors) ? event.errors.filter((item) => typeof item === 'string' && item).join('; ') : '';
+      const body = typeof event.result === 'string' && event.result.trim() ? event.result : errors || (error ? `Claude ${event.subtype ?? 'error'}` : '');
+      return body ? { text: body, error, final: true } : null;
+    }
+    case 'item.completed': // Codex exec --json
+      return event.item?.type === 'agent_message' && typeof event.item.text === 'string' && event.item.text.trim() ?
+        { text: event.item.text, error: false, final: turnCompleted } : null;
+    case 'turn.failed':
+      return { text: event.error?.message || 'Turn failed', error: true, final: true };
+    case 'error':
+      return typeof event.message === 'string' && event.message ? { text: event.message, error: true, final: true } : null;
+    case 'agent_end': { // Pi repeats the whole run here; only its last assistant message counts.
+      const last = Array.isArray(event.messages) ? [...event.messages].reverse().find((message) => message?.role === 'assistant') : undefined;
+      return last ? assistant(last) : null;
+    }
+    default: // Pi message_end and turn_end, Claude assistant messages
+      return assistant(event?.message);
+  }
+}
+
+const finalTailBytes = 8 * 1024 * 1024;
+
+// A log's last 8 MiB as whole lines, or undefined when it can't be read. One byte before the tail
+// shows whether its first line is whole; a line the read began inside is never returned.
+function logTail(log) {
+  try {
+    const fd = fs.openSync(log, 'r');
+    try {
+      const size = fs.fstatSync(fd).size;
+      const start = Math.max(0, size - finalTailBytes - 1);
+      const buffer = Buffer.alloc(size - start);
+      fs.readSync(fd, buffer, 0, buffer.length, start);
+      const text = buffer.toString('utf8');
+      if (start === 0) return text;
+      const cut = text.indexOf('\n');
+      return cut < 0 ? '' : text.slice(cut + 1);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return undefined; // No log to read: callers report it as having no output.
+  }
+}
+
+// The latest JSON message decides, over stderr noise after it. Only the latest turn counts: a
+// message from before a newer turn started, or before newer textless activity, is not final.
+// Output with no message event (plain text included) can't show a clean finish; its most recent
+// plain lines are reported as not final.
+function finalMessage(log) {
+  const text = logTail(log);
+  if (text === undefined) return { message: '', error: false, final: false };
+  const lines = text.split(/\r?\n/);
+  const plain = [];
+  let turn; // Codex: whether the latest turn completed.
+  let older = false; // Past the start of the latest turn or newer textless activity.
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const line = lines[index].trim();
+    if (!line) continue;
+    if (!line.startsWith('{')) {
+      if (plain.join(' ').length < messageLimit) plain.unshift(line);
+      continue;
+    }
+    let event;
+    try { event = JSON.parse(line); } catch { continue; }
+    if (event?.type === 'turn.completed') { turn ??= 'completed'; continue; }
+    if (event?.type === 'turn.started') { turn ??= 'open'; older = true; continue; }
+    const found = eventMessage(event, turn === 'completed');
+    if (!found) continue;
+    if (found.marker) { older = true; continue; }
+    return { message: oneLine(found.text), error: found.error, final: found.final && !older };
+  }
+  return { message: tailLine(plain.join('\n')), error: false, final: false };
+}
+
+function exitOutcome(exit) {
+  if (!exit) return { status: 'failed', summary: 'Process exited without a final status' };
+  const { message } = exit;
+  if (exit.code === null && !exit.signal) return { status: 'failed', summary: `Builder could not start${message ? `: ${message}` : ''}` };
+  const how = exit.signal ? `was stopped by ${exit.signal}` : exit.code === 0 ? 'exited 0' : `exited with code ${exit.code}`;
+  if (!message) return { status: 'failed', summary: `Builder ${how} without writing a final status or a final message` };
+  if (exit.error === true) return { status: 'failed', summary: `Builder ${how} without writing a final status. Error: ${message}` };
+  const finished = exit.final === true;
+  // Finished, but only the builder can say done: the lead reads the message and verifies.
+  if (finished && exit.code === 0 && !exit.signal) {
+    return { status: 'unreported', summary: `Builder exited 0 after finishing its last turn but wrote no final status. Last message: ${message}` };
+  }
+  return { status: 'failed', summary: finished ? `Builder ${how} without writing a final status. Last message: ${message}` :
+    `Builder ${how} without writing a final status or finishing its last turn. Last output: ${message}` };
 }
 
 function settle(record, status, summary, reported = false, fields = {}) {
@@ -372,11 +566,20 @@ function settle(record, status, summary, reported = false, fields = {}) {
 function refresh(record, snapshot) {
   const supervisor = snapshot.find(({ pid }) => pid === record.pid);
   if (supervisor?.startTime !== record.processStartTime) {
+    // The builder may have written its own status just before it ended, after this record was read.
+    const latest = readRecord(record.file);
+    if (latest.status !== record.status || latest.pid !== record.pid || latest.processStartTime !== record.processStartTime) return latest;
+    record = latest;
+    // The exit file stays until prune, so a stale write that later reverts the record to pending
+    // is settled again from the same facts.
+    const exit = readExit(record.file);
+    const { harness: _, ...facts } = exit ?? {};
     // Flag survivors instead of killing them from a status read; stop and cleanup stop them.
-    const left = liveTree(snapshot, [{ pid: record.pid, startTime: record.processStartTime }, ...recordedChildren(record)]);
-    return settle(record, 'failed', left.length ? `Process exited without a final status; ${left.length} descendant ` +
-      'process(es) still running — stop or clean up this builder' : 'Process exited without a final status',
-    false, left.length ? { children: left } : {});
+    const left = liveTree(snapshot, processRoots(record, exit));
+    const { status, summary } = exitOutcome(exit);
+    return settle(record, left.length ? 'failed' : status, left.length ? `${summary}; ${left.length} descendant ` +
+      'process(es) still running — stop or clean up this builder' : summary,
+    false, { ...(exit ? { exit: facts } : {}), ...(left.length ? { children: left } : {}) });
   }
   const known = new Map(recordedChildren(record).map(({ pid, startTime }) => [pid, startTime]));
   const children = descendants(snapshot, supervisor).filter(({ pid, startTime }) => known.get(pid) !== startTime)
@@ -476,7 +679,7 @@ async function stopRecorded(record, dryRun, recent) {
   let snapshot = recent ?? processSnapshot(undefined, timeout);
   const supervisor = snapshot.find(({ pid }) => pid === record.pid);
   if (supervisor && supervisor.startTime !== record.processStartTime) throw new Error('PID start time differs; process was not stopped');
-  const roots = [{ pid: record.pid, startTime: record.processStartTime }, ...recordedChildren(record)];
+  const roots = processRoots(record);
   const stopped = new Map();
   // A fresh snapshot each pass also catches children a parent spawned while its tree was stopping.
   for (let pass = 0; pass < 3; pass++) {
@@ -904,9 +1107,13 @@ async function cleanup(input) {
       if (run.items.some((record) => keptBranches.has(record.branch) || retained.some((other) => samePath(record.worktree, other.worktree)))) {
         throw new Keep('still has a kept worktree or branch');
       }
-      if (currentDir(run.dir).some((entry) => !run.items.some((record) => path.basename(record.file) === entry.name))) throw new Keep('contains unrecognized files');
+      const owned = new Set(run.items.flatMap((record) => [path.basename(record.file), path.basename(exitFile(record.file))]));
+      if (currentDir(run.dir).some((entry) => !entry.isFile() || !owned.has(entry.name))) throw new Keep('contains unrecognized files');
       if (!dry) {
-        for (const record of run.items) fs.unlinkSync(record.file);
+        for (const record of run.items) {
+          fs.unlinkSync(record.file);
+          fs.rmSync(exitFile(record.file), { force: true });
+        }
         fs.rmdirSync(run.dir);
       }
       remove('run', run.dir);
@@ -939,10 +1146,87 @@ async function main(input) {
     if (files.length > 1) throw new Error(`Builder ${input.id} is ambiguous: ${files.join(', ')}`);
     const record = readRecord(files[0]);
     await stopRecorded(record, false);
-    if (!['done', 'failed', 'stopped'].includes(record.status)) settle(record, 'stopped', 'Stopped by lead', true);
+    if (pendingStatus(record)) settle(record, 'stopped', 'Stopped by lead', true);
     return console.log(`${record.id}: stopped (or already exited)`);
   }
+  if (input.action === 'resume-id') {
+    const files = runDirs(input).flatMap(dir => {
+      currentDir(dir);
+      const file = path.join(dir, `${input.id}.json`);
+      return exists(file) ? [file] : [];
+    });
+    if (!files.length) throw new Error(`No record for builder ${input.id}`);
+    if (files.length > 1) throw new Error(`Builder ${input.id} is ambiguous: ${files.join(', ')}`);
+    const record = readRecord(files[0]);
+    const id = resumeIdOf(record.log);
+    if (!id) throw new Error(`no provider resume ID in ${record.log}`);
+    return console.log(id);
+  }
   return cleanup(input);
+}
+
+const resumeHeadBytes = 512 * 1024;
+// Pi, Claude and Codex all name conversations by UUID. Anything else is refused: Pi treats a .jsonl
+// argument as a session file path, and a leading dash would read as a flag.
+const validResumeId = (id) => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+const resumeIdEvent = (event) => event?.type === 'session' ? { id: event.id } :
+  event?.type === 'system' && event.subtype === 'init' ? { id: event.session_id } :
+  event?.type === 'thread.started' ? { id: event.thread_id } : undefined;
+// The harness recorded part of the conversation: a Pi assistant message (any stop reason, mid-turn
+// included), a Claude assistant message or result, or a completed Codex item or turn. By then it
+// has saved the conversation (Pi writes its session file only at its first assistant message); a
+// builder stopped mid-turn is exactly what re-dispatch resumes.
+const recordedEvent = (event) => (['message_end', 'turn_end'].includes(event?.type) && event.message?.role === 'assistant') ||
+  ['assistant', 'result', 'item.completed', 'turn.completed'].includes(event?.type);
+const jsonEvents = (text) => text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.startsWith('{')).flatMap((line) => {
+  try { return [JSON.parse(line)]; } catch { return []; } // Not an event line.
+});
+const recordedType = /"type"\s*:\s*"(?:message_end|turn_end|assistant|result|item\.completed|turn\.completed)"/;
+
+// Whether any whole log line shows the harness recorded part of the conversation. Scans the whole log in chunks and stops at the
+// first one, so a later multi-megabyte line can't hide an early one.
+function logHasRecordedMessage(log) {
+  const fd = fs.openSync(log, 'r');
+  try {
+    const chunk = Buffer.alloc(1024 * 1024);
+    const decoder = new StringDecoder('utf8');
+    let carry = '';
+    const recorded = (lines) => lines.some((line) => recordedType.test(line) && jsonEvents(line).some(recordedEvent));
+    for (let position = 0; ;) {
+      const read = fs.readSync(fd, chunk, 0, chunk.length, position);
+      if (!read) return recorded([carry + decoder.end()]);
+      position += read;
+      const lines = (carry + decoder.write(chunk.subarray(0, read))).split('\n');
+      carry = lines.pop() ?? '';
+      if (recorded(lines)) return true;
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// The provider resume ID from the first start event in a builder's JSON log: Pi session, Claude
+// system init or Codex thread.started. Read on demand, so nothing races a live builder's writes.
+// The log is builder-written: the first start event decides (a later one never replaces it),
+// only a UUID counts, and only once the log shows the harness recorded part of the conversation.
+function resumeIdOf(log) {
+  let text;
+  let size;
+  const fd = fs.openSync(log, 'r');
+  try {
+    size = fs.fstatSync(fd).size;
+    const length = Math.min(size, resumeHeadBytes);
+    const buffer = Buffer.alloc(length);
+    fs.readSync(fd, buffer, 0, length, 0);
+    text = buffer.toString('utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+  // A head that stops inside a line could cut an invalid line down to valid JSON: drop it.
+  if (size > resumeHeadBytes) text = text.slice(0, text.lastIndexOf('\n') + 1);
+  const id = jsonEvents(text).map(resumeIdEvent).find(Boolean)?.id;
+  if (!validResumeId(id)) return undefined;
+  return logHasRecordedMessage(log) ? id : undefined;
 }
 
 if (process.argv[2] === '_supervise' && process.send) supervise();
