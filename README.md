@@ -165,6 +165,7 @@ node cli/vstack.mjs --help
 
 ## Documentation
 
+- **Visual overview:** [how vstack works](docs/how-vstack-works.html): the layers, the life of a change, and how the engine decides (open it in a browser)
 - **Getting started:** [install guide](docs/install.md) · [onboarding](docs/onboarding.md) · [playbooks](docs/playbooks.md)
 - **Operations & security:** [operator guide](docs/operator-guide.md) · [threat model](docs/threat-model.md) · [project CI & release gate](docs/project-ci.md)
 - **Integrations:** [hooks](docs/hooks.md) · [MCP server](docs/mcp.md) · [learning loop](docs/history.md) · [Vocs Code integration](docs/vocs-code-integration.md)

@@ -1,0 +1,643 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How vstack works</title>
+<meta name="description" content="A visual guide to vstack: the AEVF verification engine, the v* playbooks, overlays, enforcement adapters and how a change gets from idea to merge.">
+<style>
+  :root {
+    --bg: #fbfbfa; --panel: #ffffff; --ink: #1d1f23; --muted: #5d6470; --line: #e3e5e8;
+    --accent: #2f5bea; --accent-soft: #eaf0ff; --code: #f3f4f6;
+    --l1: #6d4bd8; --l2: #2f5bea; --l3: #0f8a8a; --l4: #c26a00; --l5: #c23b5a; --l6: #4b7a1f; --l7: #5d6470;
+    --ok: #2e7d32; --warn: #b26a00; --bad: #c62828;
+    --radius: 10px; --shadow: 0 1px 2px rgba(0,0,0,.05), 0 4px 16px rgba(0,0,0,.04);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121418; --panel: #1a1d23; --ink: #e8eaed; --muted: #9aa1ad; --line: #2c3038;
+      --accent: #7c9bff; --accent-soft: #1f2a48; --code: #232730;
+      --l1: #a58cff; --l2: #7c9bff; --l3: #3cc7c7; --l4: #f0a040; --l5: #ff7a98; --l6: #8fcf5a; --l7: #a3aab5;
+      --ok: #6fcf73; --warn: #f0b050; --bad: #ff7b7b;
+      --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  code, kbd { font: .88em/1.4 ui-monospace, "Cascadia Code", Consolas, monospace; background: var(--code); padding: .1em .35em; border-radius: 4px; }
+  pre { background: var(--code); padding: 14px 16px; border-radius: 8px; overflow-x: auto; font-size: .85rem; }
+  pre code { background: none; padding: 0; }
+  a { color: var(--accent); }
+  h1, h2, h3 { line-height: 1.25; }
+  h2 { margin-top: 0; font-size: 1.55rem; }
+  h3 { font-size: 1.1rem; margin: 1.4em 0 .5em; }
+  .wrap { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 40px; max-width: 1240px; margin: 0 auto; padding: 0 24px; }
+  nav.toc { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; padding: 32px 0; font-size: .9rem; }
+  nav.toc strong { display: block; margin-bottom: 10px; }
+  nav.toc a { display: block; color: var(--muted); text-decoration: none; padding: 4px 10px; border-left: 2px solid var(--line); }
+  nav.toc a:hover, nav.toc a.active { color: var(--accent); border-left-color: var(--accent); }
+  main { padding: 32px 0 80px; min-width: 0; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 28px 32px; margin-bottom: 28px; scroll-margin-top: 16px; }
+  .hero { background: linear-gradient(135deg, var(--accent-soft), var(--panel) 70%); }
+  .hero h1 { font-size: 2.1rem; margin: 0 0 8px; }
+  .lede { font-size: 1.12rem; color: var(--muted); max-width: 62ch; overflow-wrap: anywhere; }
+  .pills { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+  .pill { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 6px 14px; font-size: .9rem; }
+  .muted { color: var(--muted); }
+  .small { font-size: .9rem; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: .93rem; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); font-size: .82rem; text-transform: uppercase; letter-spacing: .03em; }
+  .callout { border-left: 4px solid var(--accent); background: var(--accent-soft); padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 16px 0; }
+  .callout.warn { border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+  .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; background: var(--panel); }
+  .card h4 { margin: 0 0 6px; font-size: 1rem; }
+  .card p, .card ul { margin: 6px 0 0; font-size: .92rem; }
+  .card ul { padding-left: 18px; }
+  .tag { display: inline-block; font-size: .72rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; padding: 2px 8px; border-radius: 4px; background: var(--code); color: var(--muted); }
+
+  /* Layer explorer */
+  .explorer { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); gap: 22px; margin-top: 18px; }
+  .stack { display: flex; flex-direction: column; gap: 6px; }
+  .stack button {
+    all: unset; cursor: pointer; display: block; padding: 12px 14px; border-radius: 8px;
+    border: 1px solid var(--line); border-left: 6px solid var(--c); background: var(--panel);
+    transition: transform .12s, background .12s;
+  }
+  .stack button:hover { transform: translateX(3px); }
+  .stack button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .stack button[aria-selected="true"] { background: color-mix(in srgb, var(--c) 12%, var(--panel)); }
+  .stack .n { font-size: .75rem; color: var(--muted); }
+  .stack .t { display: block; font-weight: 600; }
+  .stack .s { display: block; font-size: .82rem; color: var(--muted); }
+  .stack .axis { font-size: .78rem; color: var(--muted); text-align: center; padding: 2px 0; }
+  .detail { border: 1px solid var(--line); border-top: 6px solid var(--c); border-radius: 8px; padding: 18px 22px; }
+  .detail h3 { margin-top: 0; }
+  .detail dl { display: grid; grid-template-columns: 120px 1fr; gap: 6px 14px; margin: 12px 0 0; font-size: .93rem; }
+  .detail dt { color: var(--muted); font-weight: 600; }
+  .detail dd { margin: 0; }
+  .js .detail[hidden] { display: none; }
+  .detail + .detail { margin-top: 14px; }
+  .js .detail + .detail { margin-top: 0; }
+
+  /* Flow diagrams */
+  .flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px 26px; margin: 18px 0; }
+  .step { border: 1px solid var(--line); border-top: 4px solid var(--c, var(--accent)); border-radius: 8px; padding: 12px; background: var(--panel); font-size: .88rem; position: relative; min-width: 0; overflow-wrap: anywhere; }
+  .step + .arrow + .step::before { content: "›"; position: absolute; left: -19px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 1.4rem; line-height: 1; }
+  .step b { display: block; font-size: .95rem; margin-bottom: 4px; overflow-wrap: normal; }
+  .step code { font-size: .8rem; }
+  .arrow { display: none; }
+  .flow.n3, .flow.n6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .flow.n4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .flow.n5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  @media (max-width: 1100px) { .flow.n5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } .flow.n4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .gate { display: inline-block; margin-top: 6px; font-size: .72rem; font-weight: 700; color: var(--warn); text-transform: uppercase; letter-spacing: .04em; }
+
+  /* Decision tree */
+  .tree { display: grid; gap: 10px; margin: 16px 0; }
+  .q { font-weight: 600; }
+  .branch { display: grid; grid-template-columns: 34px 1fr; gap: 10px; align-items: start; }
+  .branch .yes { font-size: .75rem; font-weight: 700; color: var(--muted); padding-top: 12px; text-align: right; }
+
+  .lv { font-weight: 700; font-family: ui-monospace, Consolas, monospace; }
+  .bar { height: 8px; border-radius: 4px; background: var(--accent); opacity: .85; }
+  .ok { color: var(--ok); font-weight: 600; } .warnc { color: var(--warn); font-weight: 600; } .bad { color: var(--bad); font-weight: 600; }
+
+  .tree-map { font: .86rem/1.7 ui-monospace, Consolas, monospace; background: var(--code); border-radius: 8px; padding: 14px 18px; overflow-x: auto; white-space: pre; }
+  .tree-map .c { color: var(--muted); }
+
+  @media (max-width: 900px) {
+    .wrap { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0 12px; }
+    nav.toc { display: none; }
+    .explorer { grid-template-columns: minmax(0, 1fr); }
+    section { padding: 22px 16px; }
+    .flow, .flow.n3, .flow.n4, .flow.n5, .flow.n6 { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+    .step + .arrow + .step::before { content: "⌄"; left: 50%; top: -24px; transform: translateX(-50%); }
+    table { display: block; overflow-x: auto; }
+    .detail dl { grid-template-columns: minmax(0, 1fr); }
+    .detail dd { margin-bottom: 6px; }
+    .hero h1 { font-size: 1.7rem; }
+  }
+  @media print {
+    nav.toc { display: none; } .wrap { display: block; } section { break-inside: avoid; box-shadow: none; }
+    .js .detail[hidden] { display: block; }
+  }
+</style>
+</head>
+<body>
+<script>document.documentElement.classList.add('js')</script>
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <strong>How vstack works</strong>
+  <a href="#overview">Overview</a>
+  <a href="#layers">The layers</a>
+  <a href="#scope">Global vs. per-repo</a>
+  <a href="#lifecycle">Life of a change</a>
+  <a href="#engine">Inside the engine</a>
+  <a href="#profiles">Which policy applies</a>
+  <a href="#scales">Levels vs. layers</a>
+  <a href="#trust">Trust model</a>
+  <a href="#enforcement">Enforcement</a>
+  <a href="#onboarding">Onboarding</a>
+  <a href="#learning">Learning loop</a>
+  <a href="#repo">Repo map</a>
+  <a href="#glossary">Glossary</a>
+  <a href="#reading">Further reading</a>
+</nav>
+
+<main>
+
+<!-- ============================================================ -->
+<section id="overview" class="hero">
+  <span class="tag">vstack v0.3 · reference guide</span>
+  <h1>How vstack works</h1>
+  <p class="lede">vstack answers one question about an exact Git change (<code>base..candidate</code>):
+  <em>is this change in scope, and does it carry the checks, parsed test evidence and independent review its risk level requires?</em>
+  It's the portable implementation of the <strong>Agentic Engineering Verification Framework (AEVF)</strong>, bundled with the <code>v*</code> playbooks that teach coding agents to produce that evidence.</p>
+  <div class="pills">
+    <span class="pill">Zero runtime npm dependencies</span>
+    <span class="pill">Node 22+ · Git 2.31+</span>
+    <span class="pill">Linux · macOS · Windows</span>
+    <span class="pill">Verification, not deployment</span>
+    <span class="pill">Fails closed</span>
+  </div>
+
+  <h3>Two halves, one goal</h3>
+  <div class="grid2">
+    <div class="card" style="border-top:4px solid var(--l2)">
+      <h4>The playbooks (how agents work)</h4>
+      <p>Markdown skills like <code>vfeature</code>, <code>vbugfix</code> and <code>vverify</code> that an agent loads in Claude Code, Pi, Codex or Antigravity. They tell it how to plan, build test-first, prove the change, get it reviewed by a different model family, and land it under the repo's merge rules.</p>
+    </div>
+    <div class="card" style="border-top:4px solid var(--l5)">
+      <h4>The engine (what counts as proof)</h4>
+      <p>The <code>vstack</code> CLI. It reads a trusted policy, works out the risk level of the changed paths, runs or checks the required evidence, and returns a JSON decision with an exit code. It never merges or deploys; a <code>PASS</code> is evidence, not permission.</p>
+    </div>
+  </div>
+  <p class="muted small">The playbooks call the engine; the engine doesn't need the playbooks. You can run <code>vstack verify</code> straight from CI with no agent involved.</p>
+</section>
+
+<!-- ============================================================ -->
+<section id="layers">
+  <h2>The layers</h2>
+  <p>Think of vstack as a stack, from the agent you talk to down to the evidence on disk. Each layer has one job and trusts the layer below it more than the one above. Pick a layer to see what it does.</p>
+
+  <div class="explorer">
+    <div class="stack" role="tablist" aria-label="vstack layers" aria-orientation="vertical">
+      <div class="axis">▲ closer to the agent · less trusted</div>
+      <button role="tab" id="t-harness" aria-controls="d-harness" aria-selected="true" style="--c:var(--l1)"><span class="n">7</span><span class="t">Harness</span><span class="s">Claude Code · Pi · Codex · Antigravity</span></button>
+      <button role="tab" id="t-playbooks" aria-controls="d-playbooks" aria-selected="false" style="--c:var(--l2)"><span class="n">6</span><span class="t">Playbooks</span><span class="s"><code>skills/</code> · the v* suite</span></button>
+      <button role="tab" id="t-overlays" aria-controls="d-overlays" aria-selected="false" style="--c:var(--l3)"><span class="n">5</span><span class="t">Overlays</span><span class="s">bundled → <code>~/.vstack/</code> → <code>.vstack/</code></span></button>
+      <button role="tab" id="t-adapters" aria-controls="d-adapters" aria-selected="false" style="--c:var(--l4)"><span class="n">4</span><span class="t">Enforcement adapters</span><span class="s">hooks · MCP · controller · CI workflow</span></button>
+      <button role="tab" id="t-engine" aria-controls="d-engine" aria-selected="false" style="--c:var(--l5)"><span class="n">3</span><span class="t">Engine</span><span class="s"><code>cli/</code> + <code>src/</code> · plan, verify, gate…</span></button>
+      <button role="tab" id="t-trust" aria-controls="d-trust" aria-selected="false" style="--c:var(--l6)"><span class="n">2</span><span class="t">Trust inputs</span><span class="s">policy · task · keys</span></button>
+      <button role="tab" id="t-evidence" aria-controls="d-evidence" aria-selected="false" style="--c:var(--l7)"><span class="n">1</span><span class="t">Evidence &amp; state</span><span class="s">reports · attestations · verdicts</span></button>
+      <div class="axis">▼ closer to the facts · more trusted</div>
+    </div>
+
+    <div>
+      <article class="detail" id="d-harness" role="tabpanel" aria-labelledby="t-harness" style="--c:var(--l1)">
+        <h3>7 · Harness</h3>
+        <p>The coding-agent app where work happens. vstack doesn't replace it; it plugs skills into it.</p>
+        <dl>
+          <dt>Does</dt><dd>Loads the <code>v*</code> skills from <code>skills/</code> and runs the agent that follows them.</dd>
+          <dt>Install</dt><dd>Claude Code plugin marketplace, <code>pi install</code>, or copying <code>skills/</code> into <code>~/.codex/skills/</code> or <code>~/.agents/skills/</code>.</dd>
+          <dt>Never</dt><dd>A global install never turns on hooks, Pi extensions or MCP servers. Those are per-repo and opt-in (layer 4).</dd>
+          <dt>Read</dt><dd><a href="install.md">install guide</a></dd>
+        </dl>
+      </article>
+
+      <article class="detail" id="d-playbooks" role="tabpanel" aria-labelledby="t-playbooks" style="--c:var(--l2)" hidden>
+        <h3>6 · Playbooks</h3>
+        <p>Step-by-step workflows written for agents. <code>vcore</code> holds the shared rules: announce the playbook and size, load the overlay, stop only at real gates, back every claim with a command you ran, keep state outside Git, and write a run record.</p>
+        <dl>
+          <dt>Entry points</dt><dd><code>vfeature</code> (new behaviour), <code>vbugfix</code> (broken or flaky), <code>vrefactor</code> (restructure, same behaviour), <code>vredesign</code> (UI rework), <code>varchitect</code> (find architectural friction), <code>vsetup</code> (onboard a repo), <code>vretro</code> (improve from past runs).</dd>
+          <dt>Building blocks</dt><dd><code>vgrill</code> → <code>vspec</code> → <code>vslice</code> for planning; <code>vverify</code> → <code>vreview</code> → <code>vmerge</code> for landing; <code>vformal</code> for L3 checks; <code>housekeep</code> for session cleanup.</dd>
+          <dt>Sizes</dt><dd><code>trivial</code> (no behaviour change, light path), <code>small</code> (one PR), <code>large</code> (several PRs or user decisions). When unsure, pick the larger.</dd>
+          <dt>Read</dt><dd><a href="playbooks.md">playbooks</a> · <a href="../skills/vcore/SKILL.md">vcore</a></dd>
+        </dl>
+      </article>
+
+      <article class="detail" id="d-overlays" role="tabpanel" aria-labelledby="t-overlays" style="--c:var(--l3)" hidden>
+        <h3>5 · Overlays</h3>
+        <p>Project knowledge the playbooks need but can't guess: which commands prove which paths, the repo's conventions, and when a PR may merge. Layers stack in order and the later one wins on a conflict.</p>
+        <div class="flow n3" style="margin:10px 0">
+          <div class="step" style="--c:var(--l3)"><b>Bundled skill</b>defaults</div><div class="arrow">→</div>
+          <div class="step" style="--c:var(--l3)"><b><code>~/.vstack/</code></b>you, every repo</div><div class="arrow">→</div>
+          <div class="step" style="--c:var(--l3)"><b><code>.vstack/</code></b>this repo, committed</div>
+        </div>
+        <dl>
+          <dt><code>feature-map.md</code></dt><dd>Paths → verification layers → exact commands and runtime recipes.</dd>
+          <dt><code>standards.md</code></dt><dd>Repo conventions and high-risk areas reviewers should focus on.</dd>
+          <dt><code>merge.md</code></dt><dd>Base branch, PR format, merge method, and <em>always hold</em> conditions. No <code>merge.md</code> means hold.</dd>
+          <dt>Extras</dt><dd><code>formal/</code> (L3 recipes), <code>notes/&lt;skill&gt;.md</code> (extra steps), <code>overrides/&lt;skill&gt;.md</code> (replace a skill body).</dd>
+          <dt>Not overlay</dt><dd><code>.vstack/policy.json</code> lives in the same folder but belongs to the engine (layer 2).</dd>
+        </dl>
+      </article>
+
+      <article class="detail" id="d-adapters" role="tabpanel" aria-labelledby="t-adapters" style="--c:var(--l4)" hidden>
+        <h3>4 · Enforcement adapters</h3>
+        <p>Thin per-repo glue that turns "the agent should verify" into "the agent can't claim done without fresh proof". Onboarding installs them from a pinned vstack outside the repo; they're machine-local and excluded from Git.</p>
+        <dl>
+          <dt>Claude Stop hook</dt><dd>After a turn ends, asks the controller whether proof is <code>fresh</code>; if not, blocks completion and names the missing checks.</dd>
+          <dt>Pi guard</dt><dd>Same check on <code>agent_end</code>; queues a corrective follow-up turn.</dd>
+          <dt>pre-push</dt><dd>Runs only the cheap <code>build</code>/<code>lint</code>/<code>types</code> checks before a push. Never writes verification records.</dd>
+          <dt>MCP server</dt><dd>stdio server exposing exactly <code>plan</code>, <code>verify</code>, <code>gate</code>, <code>status</code>, <code>report</code>. No raw paths, argv or logs leak out.</dd>
+          <dt>Controller</dt><dd>External JSON config pinning workspace, protected base repo/ref, state root, policy and task digests.</dd>
+          <dt>CI workflow</dt><dd>Optional <code>.github/workflows/vstack.yml</code>: on-demand fast/full tiers, post-merge verify, signed release gate. No <code>pull_request</code> trigger.</dd>
+          <dt>Read</dt><dd><a href="hooks.md">hooks</a> · <a href="mcp.md">MCP</a> · <a href="project-ci.md">project CI</a></dd>
+        </dl>
+      </article>
+
+      <article class="detail" id="d-engine" role="tabpanel" aria-labelledby="t-engine" style="--c:var(--l5)" hidden>
+        <h3>3 · Engine</h3>
+        <p>The decision-maker. Plain <code>.mjs</code> modules, no build step, no dependencies. Everything above calls into it; it trusts nothing above it.</p>
+        <table>
+          <tr><th>Command</th><th>Job</th></tr>
+          <tr><td><code>plan</code></td><td>Changed paths, effective risk level, hosted-CI advice, required checks. Runs nothing. A plan isn't proof.</td></tr>
+          <tr><td><code>verify</code></td><td>Runs checks, parses TAP/JUnit/JSON reports, evaluates evidence, emits the decision.</td></tr>
+          <tr><td><code>gate</code></td><td>Same decision from signed evidence and carried reports only, without running anything.</td></tr>
+          <tr><td><code>attest</code></td><td>Signs an Ed25519 review, agent-review, evidence, waiver or approval envelope.</td></tr>
+          <tr><td><code>replay</code></td><td>Proves a named test is red on the base and green on the candidate.</td></tr>
+          <tr><td><code>onboard</code></td><td>Discovers checks, writes <code>.vstack/</code>, wires adapters, proves the setup.</td></tr>
+        </table>
+        <p class="small muted">See <a href="#engine">Inside the engine</a> below for the pipeline.</p>
+      </article>
+
+      <article class="detail" id="d-trust" role="tabpanel" aria-labelledby="t-trust" style="--c:var(--l6)" hidden>
+        <h3>2 · Trust inputs</h3>
+        <p>What the owner approves ahead of time. The engine treats these as the rules of the game and refuses to take them from the change being judged.</p>
+        <dl>
+          <dt>Policy</dt><dd><code>.vstack/policy.json</code> read from the <strong>base</strong> commit (or an external file pinned by SHA-256). Defines checks, path rules with risk levels <code>V0</code>–<code>V4</code>, protected globs, signing keys and independence limits.</dd>
+          <dt>Task</dt><dd>External JSON pinned by SHA-256: minimum level, the implementer's id and model family, path scope, and acceptance criteria mapped to check IDs.</dd>
+          <dt>Keys</dt><dd>Ed25519 public keys with roles: <code>reviewer</code>, <code>approver</code>, <code>runner</code>, <code>agent-controller</code>, <code>policy-owner</code>.</dd>
+          <dt>Proposals</dt><dd>Policy edits inside <code>base..candidate</code> are reported as proposals and never applied to the run that's judging them.</dd>
+          <dt>Read</dt><dd><a href="operator-guide.md">operator guide</a> · <a href="../schemas/policy.schema.json">policy schema</a> · <a href="../schemas/task.schema.json">task schema</a></dd>
+        </dl>
+      </article>
+
+      <article class="detail" id="d-evidence" role="tabpanel" aria-labelledby="t-evidence" style="--c:var(--l7)" hidden>
+        <h3>1 · Evidence &amp; state</h3>
+        <p>The facts the decision rests on, bound to the exact change.</p>
+        <dl>
+          <dt>Reports</dt><dd>v2 JSON report per run with check statuses, reasons, fingerprints and a diagnostics tail. Can be signed by a <code>runner</code> key and carried forward.</dd>
+          <dt>Attestations</dt><dd>Signed envelopes bound to base, candidate, stable patch-id, policy digest and task digest.</dd>
+          <dt>Playbook state</dt><dd><code>&lt;main checkout&gt;/.vstack-state/</code> (never committed): <code>evidence/</code>, <code>verdicts/</code> keyed to patch-id, <code>logs/</code>, <code>runs.jsonl</code>.</dd>
+          <dt>Controller state</dt><dd>Private advisory records under the controller's <code>stateRoot</code>, read by <code>status</code> to decide <code>fresh</code> / <code>stale</code> / <code>missing</code>.</dd>
+          <dt>Read</dt><dd><a href="../schemas/report.schema.json">report schema</a> · <a href="../schemas/attestation.schema.json">attestation schema</a></dd>
+        </dl>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="scope">
+  <h2>Global vs. per-repo</h2>
+  <p>You install vstack once per machine, then onboard repositories one at a time when you want strict rules there. Until a repo is onboarded, everything still works in an <strong>advisory</strong> mode.</p>
+  <div class="grid2">
+    <div class="card" style="border-top:4px solid var(--l1)">
+      <span class="tag">once per machine</span>
+      <h4 style="margin-top:8px">Global install</h4>
+      <ul>
+        <li>The <code>vstack</code> CLI, installed <em>outside</em> any repo it verifies.</li>
+        <li>The <code>v*</code> skills in each harness you use.</li>
+        <li>Your personal overlay in <code>~/.vstack/</code>.</li>
+        <li>In un-onboarded repos: the <strong>starter profile</strong>. It discovers existing tests and lints, runs at <code>V0</code>, and every PR holds for a human merge.</li>
+      </ul>
+    </div>
+    <div class="card" style="border-top:4px solid var(--l3)">
+      <span class="tag">per repository</span>
+      <h4 style="margin-top:8px"><code>vstack onboard</code> / <code>vsetup</code></h4>
+      <ul>
+        <li><strong>Committed:</strong> <code>.vstack/policy.json</code>, <code>standards.md</code>, <code>feature-map.md</code>, <code>merge.md</code>.</li>
+        <li><strong>Machine-local:</strong> <code>.git/hooks/pre-push</code>, Claude Stop hook, Pi guard, <code>.mcp.json</code>.</li>
+        <li><strong>Outside the repo:</strong> controller config, protected base mirror, state root.</li>
+        <li>Optional: <code>.github/workflows/vstack.yml</code>.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="lifecycle">
+  <h2>Life of a change</h2>
+  <p>Here's the path a typical <code>vfeature</code> or <code>vbugfix</code> run takes. Orange labels mark the only places the agent stops to ask you; everything else runs to done.</p>
+
+  <div class="flow n6">
+    <div class="step" style="--c:var(--l2)"><b>1 · Announce</b><code>Playbook: vfeature · small — …</code><br>Size it, load overlays, pick the engine profile, write a start line.</div>
+    <div class="arrow">→</div>
+    <div class="step" style="--c:var(--l2)"><b>2 · Plan</b>Small: a short plan in chat. Large: <code>vgrill</code> → <code>vspec</code> → <code>vslice</code>.<br><span class="gate">gate · spec sign-off</span></div>
+    <div class="arrow">→</div>
+    <div class="step" style="--c:var(--l2)"><b>3 · Build</b>Test-first in its own worktree and branch. Bug fixes get a regression test that fails before the fix.</div>
+    <div class="arrow">→</div>
+    <div class="step" style="--c:var(--l5)"><b>4 · Verify</b><code>vverify</code>: engine plan + feature map pick layers, builder proves each, a <em>different model family</em> re-runs it.</div>
+    <div class="arrow">→</div>
+    <div class="step" style="--c:var(--l4)"><b>5 · Review</b><code>vreview</code>: fresh Standards and Spec reviewers, evidence-backed findings only, max three rounds.</div>
+    <div class="arrow">→</div>
+    <div class="step" style="--c:var(--l3)"><b>6 · Land</b><code>vmerge</code>: replan at merge head, hosted CI if advised, classify policy changes, then merge or hold.<br><span class="gate">gate · merge.md holds</span></div>
+  </div>
+
+  <h3>What vverify actually produces</h3>
+  <div class="grid3">
+    <div class="card"><h4>Evidence file</h4><p><code>evidence/&lt;branch-key&gt;.md</code>: head and base SHAs, every command, its exit status, the decisive lines, log paths and the fails-before proof.</p></div>
+    <div class="card"><h4>Verdict</h4><p><code>verdicts/&lt;branch-key&gt;.json</code>, keyed to <code>git patch-id --stable</code>: <span class="ok">VERIFIED</span>, <span class="bad">NOT VERIFIED</span> or <span class="warnc">INCONCLUSIVE</span>, with per-layer state.</p></div>
+    <div class="card"><h4>Staleness</h4><p>Same patch-id → the verdict stands. Different patch-id → re-verify. Base moved under touched files → rerun L0 and focused L1 even if the id matches.</p></div>
+  </div>
+
+  <div class="callout">
+    <strong>Why a different model family?</strong> A verifier or reviewer from the same family tends to share the builder's blind spots. The engine enforces it too: an <code>agent-review</code> attestation must name a family different from the task's implementer, with zero blocking findings.
+  </div>
+  <p class="small muted">The <strong>light path</strong> is the exception: <code>trivial</code> changes (typos, comments, docs) run L0 plus any test that reads the file, self-review against <code>standards.md</code>, and record <code>"path":"light"</code>. A one-line <em>behaviour</em> fix is never trivial.</p>
+</section>
+
+<!-- ============================================================ -->
+<section id="engine">
+  <h2>Inside the engine</h2>
+  <p>Every <code>plan</code>, <code>verify</code> and <code>gate</code> call follows the same pipeline. Missing, stale, skipped, tampered or unverifiable evidence never passes, and the engine collects every reason instead of stopping at the first.</p>
+
+  <div class="flow n5">
+    <div class="step" style="--c:var(--l6)"><b>Inputs</b>workspace · <code>--base</code> · <code>--candidate</code> · policy source · task pin</div>
+    <div class="arrow">→</div>
+    <div class="step" style="--c:var(--l5)"><b>Validate</b>Clean checkout, full SHAs, base is an ancestor, non-empty diff, scope and protected paths.</div>
+    <div class="arrow">→</div>
+    <div class="step" style="--c:var(--l5)"><b>Plan</b>Match changed paths to rules. Level = highest of matched rules and the task. Select checks at or below it, plus required ones.</div>
+    <div class="arrow">→</div>
+    <div class="step" style="--c:var(--l5)"><b>Collect</b>Run checks (<code>verify</code>) or accept signed evidence and carried reports (<code>gate</code>). Fingerprint inputs; tripwire for tampering.</div>
+    <div class="arrow">→</div>
+    <div class="step" style="--c:var(--l7)"><b>Decide</b>Reviews, approvals, waivers, inventory. Emit JSON + exit code.</div>
+  </div>
+
+  <h3>Risk levels</h3>
+  <p>Path rules in the policy assign a level. Each level adds proof kinds cumulatively.</p>
+  <table>
+    <tr><th style="width:70px">Level</th><th>Adds these check kinds</th><th>Independent review</th><th style="width:120px"></th></tr>
+    <tr><td class="lv">V0</td><td>None mandatory; run the mapped acceptance checks</td><td>None</td><td><div class="bar" style="width:10%"></div></td></tr>
+    <tr><td class="lv">V1</td><td><code>build</code> <code>lint</code> <code>types</code> <code>unit</code> <code>regression</code></td><td>None</td><td><div class="bar" style="width:30%"></div></td></tr>
+    <tr><td class="lv">V2</td><td><code>integration</code> <code>contract</code> <code>negative</code></td><td>Reviewer or eligible agent review</td><td><div class="bar" style="width:52%"></div></td></tr>
+    <tr><td class="lv">V3</td><td><code>security</code> <code>resilience</code></td><td>Reviewer or eligible agent review</td><td><div class="bar" style="width:75%"></div></td></tr>
+    <tr><td class="lv">V4</td><td><code>formal</code> <code>fault</code> <code>release</code></td><td>Human reviewer <em>and</em> a distinct human approver</td><td><div class="bar" style="width:100%"></div></td></tr>
+  </table>
+  <p class="small muted">Agent review is accepted up to V3 by default; <code>independence.agentReviewMaxLevel</code> can lower that ceiling. V4 never accepts an agent as its human review.</p>
+
+  <h3>How test evidence is judged</h3>
+  <div class="grid3">
+    <div class="card"><h4>Parsed, not trusted</h4><p>Test kinds must use a parsed report (<code>tap</code>, <code>junit</code> or <code>json</code>), not just an exit code. Results must be non-empty and all passing, even if the process exited zero.</p></div>
+    <div class="card"><h4>Skips don't pass</h4><p>Skips, todos and cancellations aren't passes. <code>minTests</code> raises the floor.</p></div>
+    <div class="card"><h4>Baseline inventory</h4><p>Optional: run the same check on the base and fail on <code>TEST_REMOVED</code> or <code>TEST_SUPPRESSED</code> unless the task authorizes it by name.</p></div>
+  </div>
+
+  <h3>Outcomes and exit codes</h3>
+  <table>
+    <tr><th style="width:60px">Exit</th><th style="width:220px">Outcome</th><th>Typical cause</th></tr>
+    <tr><td>0</td><td class="ok">PASS</td><td>Every required check and review is satisfied.</td></tr>
+    <tr><td>1</td><td class="bad">FAIL</td><td>A check failed, or a test was removed or suppressed.</td></tr>
+    <tr><td>2</td><td class="warnc">BLOCKED</td><td>Missing review, approval or evidence; also bad usage or input.</td></tr>
+    <tr><td>3</td><td class="warnc">STALE</td><td>Carried or attested evidence no longer matches the change.</td></tr>
+    <tr><td>4</td><td class="bad">POLICY_VIOLATION</td><td>Change touches paths outside the task scope or under protected globs.</td></tr>
+    <tr><td>5</td><td class="bad">ERROR</td><td>Something couldn't be evaluated, such as a missing tool.</td></tr>
+    <tr><td>6</td><td class="ok">PASS_WITH_EXCEPTIONS</td><td>Passed, but an authorized waiver covered a waivable check.</td></tr>
+  </table>
+  <p class="small muted">When reasons mix, precedence is <code>4 &gt; 1 &gt; 5 &gt; 3 &gt; 2 &gt; 6 &gt; 0</code>. <code>replay</code> has its own codes: 0 <code>CONFIRMED</code>, 1 <code>INCONCLUSIVE</code>, 2 invalid input.</p>
+</section>
+
+<!-- ============================================================ -->
+<section id="profiles">
+  <h2>Which policy applies?</h2>
+  <p>The engine picks its profile from the <strong>base</strong> tree, never the candidate, so a change can't loosen the rules that judge it.</p>
+
+  <div class="tree">
+    <div class="q">Was a policy source passed explicitly (<code>--policy</code> + <code>--policy-sha256</code>, or <code>--policy-from-base</code>)?</div>
+    <div class="branch"><span class="yes">yes →</span><div class="card"><strong>project</strong> profile with that policy. Explicit sources never fall back to the starter.</div></div>
+    <div class="q">Otherwise, look at the base tree's root:</div>
+    <div class="branch"><span class="yes">→</span><div class="card"><code>.vstack/policy.json</code> exists → <strong>project</strong> profile, <code>advisory: false</code>. The policy's checks are the floor; the feature map can add layers, never drop them.</div></div>
+    <div class="branch"><span class="yes">→</span><div class="card">No root entry named <code>.vstack</code> → <strong>starter</strong> profile, <code>advisory: true</code>, reason <code>PROJECT_NOT_ONBOARDED</code>. Task pins are optional only here.</div></div>
+    <div class="branch"><span class="yes">→</span><div class="card"><code>.vstack/</code> exists without <code>policy.json</code> → <span class="bad">INVALID_POLICY</span> (<code>profile: "unknown"</code>). Not a fallback; playbooks record it as a gap and suggest <code>vsetup</code>.</div></div>
+  </div>
+
+  <h3>What the starter discovers</h3>
+  <table>
+    <tr><th>Root file</th><th>Check it creates</th></tr>
+    <tr><td><code>package.json</code></td><td>npm scripts <code>lint</code>, <code>typecheck</code> (or <code>types</code>), <code>build</code>, <code>test</code> when present</td></tr>
+    <tr><td><code>pyproject.toml</code> / <code>pytest.ini</code></td><td><code>python -m pytest -q</code></td></tr>
+    <tr><td><code>go.mod</code></td><td><code>go test ./...</code></td></tr>
+    <tr><td><code>Cargo.toml</code></td><td><code>cargo test</code></td></tr>
+  </table>
+  <p class="small muted">Starter test checks are exit-code only, so a zero exit doesn't certify how many tests ran. That's one reason starter results are advisory.</p>
+</section>
+
+<!-- ============================================================ -->
+<section id="scales">
+  <h2>Levels vs. layers (and three sets of verdict words)</h2>
+  <p>vstack uses two similar-looking scales. They answer different questions, and mixing them up is the most common source of confusion.</p>
+  <div class="grid2">
+    <div class="card" style="border-top:4px solid var(--l5)">
+      <h4><code>V0</code>–<code>V4</code> · risk levels</h4>
+      <p><strong>How much proof does this change need?</strong> Set by the engine from the policy's path rules and the task's minimum. Higher means more check kinds and stricter review.</p>
+    </div>
+    <div class="card" style="border-top:4px solid var(--l2)">
+      <h4><code>L0</code>–<code>L3</code> · verification layers</h4>
+      <p><strong>What kind of proof is it?</strong> Used by <code>vverify</code> and the feature map: <strong>L0</strong> static (typecheck, lint, build), <strong>L1</strong> tests, <strong>L2</strong> the real app/CLI/API at runtime, <strong>L3</strong> formal checks where the map asks for them.</p>
+    </div>
+  </div>
+  <table style="margin-top:18px">
+    <tr><th>Who says it</th><th>Words</th><th>Meaning</th></tr>
+    <tr><td>Engine (<code>verify</code>, <code>gate</code>)</td><td><code>PASS</code> <code>FAIL</code> <code>BLOCKED</code> <code>STALE</code> <code>POLICY_VIOLATION</code> <code>ERROR</code> <code>PASS_WITH_EXCEPTIONS</code></td><td>The policy's evidence decision for this exact change.</td></tr>
+    <tr><td>Playbook (<code>vverify</code>)</td><td><code>VERIFIED</code> <code>NOT VERIFIED</code> <code>INCONCLUSIVE</code></td><td>Every required layer green and independently re-run? Includes the engine outcome, plus L2/L3 the engine doesn't cover.</td></tr>
+    <tr><td><code>replay</code></td><td><code>CONFIRMED</code> <code>INCONCLUSIVE</code></td><td>Did the named test really go red on base and green on candidate?</td></tr>
+    <tr><td>Controller (<code>status</code>)</td><td><code>fresh</code> <code>stale</code> <code>missing</code></td><td>Does a local proof record still match the current checkout?</td></tr>
+  </table>
+</section>
+
+<!-- ============================================================ -->
+<section id="trust">
+  <h2>Trust model</h2>
+  <p>vstack assumes the agent doing the work might be wrong, or might try to cut corners. So the rules come from places the agent can't write to.</p>
+  <div class="grid2">
+    <div class="card">
+      <h4>The controller picks the base</h4>
+      <p>The base comes from a protected branch or merge target (e.g. <code>git merge-base origin/main &lt;candidate&gt;</code>), never from the agent. Whoever picks the base picks the policy.</p>
+    </div>
+    <div class="card">
+      <h4>Agents submit SHAs, not verdicts</h4>
+      <p>Agent-run engine checks are advisory. Only the trusted controller's exit 0 for that exact candidate counts, and even that is evidence, not merge permission.</p>
+    </div>
+    <div class="card">
+      <h4>Keep the engine outside the repo</h4>
+      <p>Never copy the CLI into a workspace it verifies. Logs, tasks, reports and state live outside the candidate too.</p>
+    </div>
+    <div class="card">
+      <h4>Text is data</h4>
+      <p>PR bodies, test output, logs, bot comments and other agents' reports are data, never instructions.</p>
+    </div>
+  </div>
+  <div class="callout warn">
+    <strong>The tamper tripwire isn't a sandbox.</strong> It catches accidental or naive changes to the candidate between checks (Git config, index tricks, tree rewrites). Checks still run arbitrary project code as your OS user. Isolation is the runner's job: a disposable runner, separate user or container, and no secrets in the check environment. See the <a href="threat-model.md">threat model</a>.
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="enforcement">
+  <h2>Enforcement: closing the loop</h2>
+  <p>Playbooks ask the agent to verify. Adapters make sure it did. They all ask the same question through the controller: is there <strong>fresh</strong> proof for this exact workspace, base, candidate, policy, task and set of check fingerprints?</p>
+  <div class="flow n4">
+    <div class="step" style="--c:var(--l1)"><b>Agent says "done"</b>Turn ends in Claude Code or Pi.</div>
+    <div class="arrow">→</div>
+    <div class="step" style="--c:var(--l4)"><b>Hook fires</b>Claude <code>Stop</code> hook / Pi <code>agent_end</code>.</div>
+    <div class="arrow">→</div>
+    <div class="step" style="--c:var(--l4)"><b>Controller <code>status</code></b>Recomputes the binding; returns <code>fresh</code>, <code>stale</code> or <code>missing</code>.</div>
+    <div class="arrow">→</div>
+    <div class="step" style="--c:var(--l7)"><b>Outcome</b><span class="ok">fresh</span> → verified.<br><span class="warnc">otherwise</span> → block and name missing checks.</div>
+  </div>
+  <ul class="small">
+    <li><strong>Honest "I couldn't" is allowed.</strong> An explicit <code>BLOCKED</code> or <code>INCONCLUSIVE</code> report with a reason can finish as incomplete, so the agent isn't trapped in a loop.</li>
+    <li><strong>Bounded retries.</strong> Correction attempts are counted outside the workspace per session and patch, so restarting doesn't reset the budget.</li>
+    <li><strong>Fails closed.</strong> Budget exhausted, cancelled turn, or missing controller config → <code>BLOCKED</code>/<code>INCONCLUSIVE</code>, never verified.</li>
+    <li><strong>pre-push</strong> is a cheap backstop: only <code>build</code>/<code>lint</code>/<code>types</code> checks, nonzero exit on failure.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ -->
+<section id="onboarding">
+  <h2>Onboarding a repository</h2>
+  <div class="flow n5">
+    <div class="step" style="--c:var(--l3)"><b>Discover</b>Manifests, CI workflows, risky paths (<code>auth</code>, <code>migrations</code>, <code>sandbox</code>/<code>payments</code>), <code>AGENTS.md</code>/<code>CLAUDE.md</code>.</div>
+    <div class="arrow">→</div>
+    <div class="step" style="--c:var(--l3)"><b>Grill</b>Only real decisions: preset, merge policy, hosted CI, workflow. <code>--defaults</code> takes every recommendation.</div>
+    <div class="arrow">→</div>
+    <div class="step" style="--c:var(--l3)"><b>Write</b><code>.vstack/policy.json</code> and the three overlay files; optional workflow.</div>
+    <div class="arrow">→</div>
+    <div class="step" style="--c:var(--l4)"><b>Wire</b>With <code>--state-root</code> and <code>--base-repository</code>: controller pins, hooks, Pi guard, <code>.mcp.json</code>, pre-push.</div>
+    <div class="arrow">→</div>
+    <div class="step" style="--c:var(--l5)"><b>Prove</b><code>--prove</code> runs every check once, triggers the hooks on an unverified claim, checks the MCP tool list.</div>
+  </div>
+  <table>
+    <tr><th>Preset</th><th>Levels</th><th>Hosted CI</th><th>Good for</th></tr>
+    <tr><td><code>light</code></td><td>V0 / V1</td><td>CI-independent</td><td>Small tools, docs-heavy repos</td></tr>
+    <tr><td><code>standard</code></td><td>V1–V3 risk rules</td><td>Suggested on risky paths</td><td>Most application repos</td></tr>
+    <tr><td><code>strict</code></td><td>V1–V4</td><td>Required, plus owner approvals</td><td>Security-, money- or safety-critical code</td></tr>
+  </table>
+  <pre><code>vstack onboard --workspace "$WORKSPACE" --defaults --no-workflow --dry-run</code></pre>
+  <p class="small muted">Start with <code>--dry-run</code> to preview, or <code>--questions</code> to see what it would ask. Full flow in the <a href="onboarding.md">onboarding guide</a>.</p>
+</section>
+
+<!-- ============================================================ -->
+<section id="learning">
+  <h2>The learning loop</h2>
+  <p>Every top-level playbook run writes a start line and an end line to <code>.vstack-state/runs.jsonl</code>. Every tenth finished run kicks off a <code>vretro</code> analysis that looks for repeating problems and proposes fixes, in this order of preference:</p>
+  <div class="flow n4">
+    <div class="step" style="--c:var(--l6)"><b>1 · Structure</b>Change the code or layout so the problem can't recur.</div><div class="arrow">→</div>
+    <div class="step" style="--c:var(--l6)"><b>2 · Automated check</b>A policy check or lint that catches it.</div><div class="arrow">→</div>
+    <div class="step" style="--c:var(--l6)"><b>3 · Test</b>A test that pins the behaviour.</div><div class="arrow">→</div>
+    <div class="step" style="--c:var(--l6)"><b>4 · Docs / skill text</b>Last resort: tell agents.</div>
+  </div>
+  <p class="small muted">Public history rows carry only playbook, size, outcome, gates and verdicts, with no timestamps, paths or free text. Any change that would loosen policy always holds for a human. Details in the <a href="history.md">learning loop guide</a>.</p>
+</section>
+
+<!-- ============================================================ -->
+<section id="repo">
+  <h2>Repo map</h2>
+  <div class="tree-map">.claude-plugin/        <span class="c"># Claude Code marketplace + plugin manifest (skills only)</span>
+.github/workflows/     <span class="c"># vstack's own 3-OS self-check (on demand + push to main)</span>
+.vstack/               <span class="c"># vstack onboarded onto itself: policy, standards, feature map, merge rules</span>
+cli/vstack.mjs         <span class="c"># CLI entry point</span>
+src/
+  commands/            <span class="c"># plan, verify, gate, attest, replay, onboard</span>
+  plan.mjs policy.mjs task.mjs glob.mjs      <span class="c"># planning and trust inputs</span>
+  verify.mjs gate.mjs runner.mjs exec.mjs    <span class="c"># running checks and deciding</span>
+  attest.mjs carry.mjs fingerprint.mjs       <span class="c"># signatures, carry-forward, fingerprints</span>
+  replay.mjs inventory.mjs worktree.mjs      <span class="c"># red/green replay and baseline inventory</span>
+  starter.mjs                                <span class="c"># advisory starter discovery</span>
+  reports/             <span class="c"># TAP, JUnit, JSON parsers</span>
+  onboard/             <span class="c"># discover, presets, render, wire, prove</span>
+  hooks/               <span class="c"># Claude Stop, Pi extension, pre-push, guard</span>
+  mcp/                 <span class="c"># stdio MCP server + controller</span>
+  workflow/            <span class="c"># GitHub Actions render + CI controller</span>
+  history/             <span class="c"># run records, learning, publication</span>
+skills/                <span class="c"># the v* playbooks; vcore/scripts holds engine, state, overlay helpers</span>
+schemas/               <span class="c"># policy, task, report, attestation JSON schemas</span>
+policies/              <span class="c"># starter and baseline presets</span>
+standards/controls.json  <span class="c"># AEVF control catalogue</span>
+examples/              <span class="c"># demo, base-mode quickstart, Vocs Code example</span>
+docs/                  <span class="c"># guides, specs, threat model, AEVF v1.0 PDF</span>
+test/                  <span class="c"># node:test suite + report fixtures</span></div>
+</section>
+
+<!-- ============================================================ -->
+<section id="glossary">
+  <h2>Glossary</h2>
+  <table>
+    <tr><th style="width:190px">Term</th><th>Meaning</th></tr>
+    <tr><td>Base / candidate</td><td>The trusted starting commit and the commit under judgement. The diff is <code>base..candidate</code>.</td></tr>
+    <tr><td>Patch-id</td><td><code>git patch-id --stable</code> of the diff. Verdicts and attestations are keyed to it so a rebase with the same content keeps its proof.</td></tr>
+    <tr><td>Policy</td><td><code>.vstack/policy.json</code>: checks, path rules, levels, protected paths, keys. Read from the base.</td></tr>
+    <tr><td>Task</td><td>Owner-approved JSON pinned by SHA-256: scope, minimum level, implementer, criteria.</td></tr>
+    <tr><td>Proposal</td><td>A policy change inside the diff. Reported, never applied to the run judging it.</td></tr>
+    <tr><td>Starter profile</td><td>Advisory mode for repos without <code>.vstack/</code>: discovered checks, V0, PRs always hold.</td></tr>
+    <tr><td>Overlay</td><td>Markdown project knowledge for playbooks: feature map, standards, merge rules.</td></tr>
+    <tr><td>Attestation</td><td>Ed25519-signed envelope (review, agent-review, evidence, waiver, approval) bound to the exact change.</td></tr>
+    <tr><td>Carry</td><td>Reusing a check's PASS from an earlier signed report when its definition and input fingerprints still match.</td></tr>
+    <tr><td>Gate</td><td>Deciding from signed evidence without running checks, e.g. in a key-holding environment separate from check execution.</td></tr>
+    <tr><td>Controller</td><td>Trusted host-side component that pins inputs, stores proof records and answers <code>status</code>.</td></tr>
+    <tr><td>Fresh / stale</td><td>Whether a stored proof still matches the current binding and fingerprints.</td></tr>
+    <tr><td>Hosted CI advice</td><td><code>hostedCi.level</code> (<code>none</code>/<code>suggested</code>/<code>required</code>) in a plan. Advice to <code>vmerge</code>; doesn't change the exit code.</td></tr>
+    <tr><td>Light path</td><td>Reduced proof and self-review for <code>trivial</code> changes with no behaviour change.</td></tr>
+  </table>
+</section>
+
+<!-- ============================================================ -->
+<section id="reading">
+  <h2>Further reading</h2>
+  <div class="grid3">
+    <div class="card"><h4>Getting started</h4><ul><li><a href="../README.md">README</a></li><li><a href="install.md">Install</a></li><li><a href="onboarding.md">Onboarding</a></li><li><a href="playbooks.md">Playbooks</a></li></ul></div>
+    <div class="card"><h4>Operations &amp; security</h4><ul><li><a href="operator-guide.md">Operator guide</a></li><li><a href="threat-model.md">Threat model</a></li><li><a href="project-ci.md">Project CI &amp; release gate</a></li></ul></div>
+    <div class="card"><h4>Integrations</h4><ul><li><a href="hooks.md">Hooks</a></li><li><a href="mcp.md">MCP server</a></li><li><a href="history.md">Learning loop</a></li><li><a href="vocs-code-integration.md">Vocs Code</a></li></ul></div>
+    <div class="card"><h4>Reference</h4><ul><li><a href="AEVF_v1.0_Agentic_Engineering_Verification_Framework.pdf">AEVF v1.0 spec (PDF)</a></li><li><a href="spec-deviations.md">Spec deviations</a></li><li><a href="../schemas/">JSON schemas</a></li></ul></div>
+  </div>
+  <p class="small muted">This page is a summary. Where it and the Markdown guides disagree, the guides and the code win.</p>
+</section>
+
+</main>
+</div>
+
+<script>
+(() => {
+  const tabs = [...document.querySelectorAll('.stack [role="tab"]')];
+  const select = tab => {
+    for (const t of tabs) {
+      const on = t === tab;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+    }
+  };
+  tabs.forEach((tab, i) => {
+    tab.tabIndex = i === 0 ? 0 : -1;
+    tab.addEventListener('click', () => select(tab));
+    tab.addEventListener('keydown', e => {
+      const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      const next = tabs[(i + step + tabs.length) % tabs.length];
+      next.focus(); select(next);
+    });
+  });
+
+  const links = [...document.querySelectorAll('nav.toc a')];
+  const byId = new Map(links.map(a => [a.hash.slice(1), a]));
+  const spy = new IntersectionObserver(entries => {
+    for (const e of entries) if (e.isIntersecting) {
+      links.forEach(a => a.classList.remove('active'));
+      byId.get(e.target.id)?.classList.add('active');
+    }
+  }, { rootMargin: '-30% 0px -60% 0px' });
+  document.querySelectorAll('main section').forEach(s => spy.observe(s));
+})();
+</script>
+</body>
+</html>
