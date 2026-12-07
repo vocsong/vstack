@@ -104,9 +104,9 @@ describe('bundled v* playbook skills', hostTimeout, () => {
 
   test('builds every vfeature slice directly in the lead session without builder agents or subagents', () => {
     const text = readFileSync(path.join(skillsDir, 'vfeature', 'SKILL.md'), 'utf8');
-    const small = text.split(/^## .*Small path/m)[1]?.split(/^## /m)[0];
-    const large = text.split(/^## .*Large path/m)[1]?.split(/^## /m)[0];
-    assert.match(text, /Do not dispatch builder agents or subagents/i);
+    const small = text.split(/^## .*Small path/m)[1]?.split(/^## /m)[0]?.replace(/\s+/g, ' ');
+    const large = text.split(/^## .*Large path/m)[1]?.split(/^## /m)[0]?.replace(/\s+/g, ' ');
+    assert.match(text.replace(/\s+/g, ' '), /Do not dispatch builder agents or subagents/i);
     assert.match(small, /directly in this session/i);
     assert.match(large, /Build slices directly, one at a time/i);
     assert.match(large, /Do not dispatch builder agents or subagents/i);
