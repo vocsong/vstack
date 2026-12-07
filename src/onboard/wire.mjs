@@ -155,15 +155,17 @@ export function wireProject({
     const pinsDir = join(extState, 'pins');
     const policyFile = join(pinsDir, 'policy.json');
     const taskFile = join(pinsDir, 'task.json');
-    const runnableIds = (effectivePolicy.checks ?? []).filter(c => c.source === 'run').map(c => c.id);
+    const runnable = (effectivePolicy.checks ?? []).filter(c => c.source === 'run');
+    const v0Ids = runnable.filter(c => c.level === 'V0').map(c => c.id);
+    const taskChecks = v0Ids.length ? v0Ids : runnable.map(c => c.id);
     const taskObj = {
       version: 2,
       id: 'project-default',
       implementer: { id: 'agent', family: 'local' },
-      level: effectivePolicy.fallback.level,
+      level: 'V0',
       scope: { include: ['**'] },
-      criteria: runnableIds.length
-        ? [{ id: 'policy-checks', description: 'Run onboarded policy checks', checks: runnableIds }]
+      criteria: taskChecks.length
+        ? [{ id: 'policy-checks', description: 'Run baseline checks; policy path rules select higher-level checks', checks: taskChecks }]
         : [],
     };
     const taskBytes = `${JSON.stringify(taskObj, null, 2)}\n`;
