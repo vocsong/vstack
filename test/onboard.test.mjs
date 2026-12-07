@@ -318,4 +318,42 @@ test('onboard default task.json stays at V0 with V0 runnable checks so prose rul
   const pinnedTask = JSON.parse(readFileSync(out.wired.taskPin.file, 'utf8'));
   assert.equal(pinnedTask.level, 'V0');
   assert.deepEqual(pinnedTask.criteria[0].checks, ['docs.check']);
+
+  // Plan verifies README.md stays V0 while adding a code file escalates to V1 fallback with full checks.
+  const docsPlan = spawnSync(process.execPath, [
+    '--input-type=module', '-e',
+    `import { plan } from ${JSON.stringify(new URL('../src/plan.mjs', import.meta.url).href)};
+     const policy = ${JSON.stringify(customPolicy)};
+     const task = ${JSON.stringify(pinnedTask)};
+     console.log(JSON.stringify({
+       docs: plan({ policy, task, paths: ['README.md'] }),
+       mixed: plan({ policy, task, paths: ['README.md', 'src/app.js'] }),
+     }));`,
+  ], { encoding: 'utf8' });
+  assert.equal(docsPlan.status, 0, docsPlan.stderr);
+  const planned = JSON.parse(docsPlan.stdout);
+  assert.equal(planned.docs.level, 'V0');
+  assert.deepEqual(planned.docs.checks.map(c => c.id), ['docs.check']);
+  assert.equal(planned.mixed.level, 'V1');
+  assert.deepEqual(planned.mixed.checks.map(c => c.id), ['docs.check', 'full.build', 'full.unit']);
+
+  // When no V0 runnable check exists, task.json falls back to all runnable checks while keeping level V0.
+  const v1OnlyPolicy = {
+    ...customPolicy,
+    checks: customPolicy.checks.filter(c => c.level !== 'V0'),
+    rules: [],
+  };
+  writeFileSync(join(f.workspace, '.vstack', 'policy.json'), `${JSON.stringify(v1OnlyPolicy, null, 2)}\n`);
+  const res2 = spawnSync(process.execPath, [
+    cli, 'onboard',
+    '--workspace', f.workspace,
+    '--defaults',
+    '--no-workflow',
+    '--state-root', f.stateRoot,
+    '--base-repository', f.protectedRepo,
+  ], { encoding: 'utf8' });
+  assert.equal(res2.status, 0, `${res2.stderr}\n${res2.stdout}`);
+  const pinnedTask2 = JSON.parse(readFileSync(JSON.parse(res2.stdout).wired.taskPin.file, 'utf8'));
+  assert.equal(pinnedTask2.level, 'V0');
+  assert.deepEqual(pinnedTask2.criteria[0].checks, ['full.build', 'full.unit']);
 });
