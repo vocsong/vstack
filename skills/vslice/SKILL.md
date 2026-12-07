@@ -1,10 +1,10 @@
 ---
 name: vslice
-description: Splits a spec or large change into independent vertical slices for parallel builders in separate worktrees - prefactor first, dependency graph, file ownership and a checklist. Called by vfeature, vrefactor and varchitect.
+description: Splits a spec or large change into independent vertical slices - prefactor first, dependency graph, file ownership and a checklist for clean PRs. Called by vfeature, vrefactor and varchitect.
 disable-model-invocation: true
 ---
 
-# vslice — split the work for parallel builders
+# vslice — split the work into vertical slices
 
 Read the **Shared vocabulary** section of `../vcore/SKILL.md` before starting.
 
@@ -13,9 +13,9 @@ Apply the overlay rules in `../vcore/SKILL.md` (including `notes/vslice.md` and 
 ## A good slice
 
 - **Vertical** — cuts through every layer it needs and can be demonstrated on its own.
-- **Independent** — two slices that can run at the same time do not edit the same files. If they
-  must, make one depend on the other or move the shared change into its own first slice.
-- **Sized for one builder** — one worktree, one fresh context, one PR.
+- **Independent** — clean boundaries with minimal overlap; if two slices touch the same files, make
+  one depend on the other or move the shared change into its own first slice.
+- **Sized for one PR** — one worktree, one focused scope, one PR.
 - **Verifiable** — names its acceptance check and the feature-map layers it must clear.
 
 Wide refactors use expand → migrate → contract instead: one slice adds the new shape, migration
