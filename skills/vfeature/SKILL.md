@@ -1,48 +1,33 @@
 ---
 name: vfeature
-description: Use when a codebase should gain new behaviour - a feature, capability, command, setting, flow or integration. Sizes the work, then a short plan or grill, spec and slices, builds single slices directly or dispatches parallel builders for 2+ ready slices, independently verifies, reviews on two axes and merges.
+description: Use when a codebase should gain new behaviour - a feature, capability, command, setting, flow or integration. Sizes the work, then a short plan or grill, spec and slices, builds every slice directly in the lead session without builder agents or subagents, independently verifies, reviews on two axes and merges.
 ---
 
 # vfeature — build a feature
 
 Read `../vcore/SKILL.md` first and follow it (announce, size, overlay, gates, run record, report).
 
-You are the lead: plan, build single slices directly, dispatch builders only when two or more
-independent slices are ready in parallel, verify independently, review and merge. Independence is
-unchanged whether the lead or a builder wrote the code: `../vverify/SKILL.md` §4 still uses an
-independent verifier on another model family, and `../vreview/SKILL.md` still uses fresh reviewers.
+You are the lead: plan, build every slice directly in this session, independently verify, review and
+merge. Do not dispatch builder agents or subagents for feature implementation — build each slice
+directly, one at a time in dependency order. Independence is unchanged: `../vverify/SKILL.md` §4
+still uses an independent verifier on another model family, and `../vreview/SKILL.md` still uses
+fresh reviewers.
 
-## 1. Size and builder choice
+## 1. Size
 
 State `trivial`, `small` or `large` (see vcore) in the announce line. The user can force any size.
 One slice of an already signed-off spec is `small`.
 
-### When to dispatch a builder
-
-- **One slice** (`trivial`, `small`, or a `large` run with a single ready slice): the lead builds it
-  test-first in its own worktree and branch. No builder and no builder probe. Announce
-  `Builder: none — lead builds (single slice)`.
-- **Two or more independent slices ready at the same time**: dispatch builders for them in parallel
-  (max 3). A slice that becomes ready on its own after the others land is built by the lead.
-- **Rebases, conflict resolution, and routine review/verify fixes** on a builder's branch: stop that
-  builder, then the lead does them itself. Only for a large rework of a builder's slice, re-dispatch
-  by resuming the builder's own conversation (see [Re-dispatch](#dispatch-builders)); if no resume ID
-  is available, the lead does the fix or starts cold per overlay rules.
-
-When builders will be dispatched, resolve the builder before announcing. The bundled default is
-`same-as-lead`: use the lead harness's subagent tool with worktree isolation where it has one,
-otherwise the same CLI, with the lead's model and thinking either way. Override it with
-`Builder: <harness> · <model> · <thinking>` in `notes/vfeature.md` at any overlay layer; the later
-overlay layer wins (see vcore). The announce line names the builder and where the choice came from
-(bundled default or the winning overlay path).
+Every size is built directly by the lead in its own worktree and branch — no builder agents, no
+subagent delegation, and no builder probes.
 
 ## 2. Small path
 
 1. Write a short plan in the chat: what changes, the data shape or state model first (types,
    states, transitions) when there is one, the assumptions you are making, and the test seams. No
    gate unless an assumption is a real user decision.
-2. Build test-first in your own worktree and branch (single slice — no builder and no builder
-   probe). Follow `../vverify/SKILL.md` §1–3 as you build.
+2. Build test-first in your own worktree and branch directly in this session. Follow
+   `../vverify/SKILL.md` §1–3 as you build.
 3. Run `../vverify/SKILL.md` (§4–5 independent re-run) → `../vreview/SKILL.md` →
    `../vmerge/SKILL.md`. For `trivial`, use vcore's light gates for proof and review.
 
@@ -54,119 +39,16 @@ overlay layer wins (see vcore). The announce line names the builder and where th
    `standards.md` names), with slices from `../vslice/SKILL.md`.
 3. **Gate: spec sign-off.** Show the settled decisions, the test seams and the slice graph; wait for
    a yes. A contested design (two credible shapes) gets `../varchitect/DESIGN-IT-TWICE.md` first.
-4. **Build ready slices.** When two or more independent slices are ready at the same time,
-   [Dispatch a builder](#dispatch-builders) for each ready slice in parallel (max 3). When only one
-   slice is ready (initially or after earlier slices land), the lead builds it test-first in its own
-   worktree and branch without dispatching a builder.
+4. **Build slices directly, one at a time.** Pick the next ready slice in dependency order and build
+   it test-first directly in this session in its own worktree and branch. Do not dispatch builder
+   agents or subagents. Follow `../vverify/SKILL.md` §1–3 as you build.
 5. **Per slice**, once built: `../vverify/SKILL.md` (independent re-run) → `../vreview/SKILL.md`
-   (fix loop and convergence rules there) → `../vmerge/SKILL.md`. Land in dependency order; rebase
-   the next ready slices on the new base.
+   (fix loop and convergence rules there) → `../vmerge/SKILL.md`. Land in dependency order, then
+   branch the next ready slice from the updated base.
 6. Tick each slice in the spec's checklist as it lands; the last slice's tick gets its own small
    follow-up if needed.
 7. Assign the spec-wide integrated acceptance check and its owner to the final slice. Once all
    slices land, run the check on the base branch and record its result.
-
-## Dispatch builders
-
-1. **Sweep and preflight.** At the start of a run that dispatches builders, after writing its start
-   record, run `node <skills>/vcore/scripts/builders.mjs sweep --state <state> --run <run>` to clean
-   up older runs. Here `<skills>` is the absolute path to the installed skills directory and
-   `<state>` is the absolute path prepared by vcore's state-folder rule. Always pass `--state`
-   explicitly. Then, from the existing checkout, probe the configured harness, model and thinking
-   with a one-line prompt that requests no tools or edits. **Gate: builder unavailable.** If it
-   can't start (CLI missing, signed out, model rejected), hold before creating any worktree or
-   starting any builder. Show the error line and ask: fix the configuration (recommended), or use
-   the lead-session default for this run? Never switch silently. If the owner chooses the default,
-   announce it and probe it too.
-2. **Brief and launch.** Give the builder the plan or spec and slice, test seams, files it owns and
-   must not touch, shared notes for findings, and the glossary and any newly settled terms. Use
-   absolute paths and say "follow vverify §1–3 and stop; the lead runs §4–5" (light proof and
-   self-review only for trivial work) and "don't write `runs.jsonl`; the lead keeps the run record".
-   Use the isolated subagent for `same-as-lead` where available; otherwise create a worktree with
-   `git worktree add --no-track -b <branch> <path> <base>` and launch the selected CLI there (see
-   `../vverify/independent.md`). Use a fresh id and log path per attempt. At most 3 builders run at
-   once unless the overlay says otherwise. Builders commit only on their own branch and never push
-   or publish. Refuse any builder branch with an upstream the lead didn't create.
-
-   ```text
-   node <skills>/vcore/scripts/builders.mjs start --state <state> --run <run> --id <id> --slice <slice> --worktree <abs-worktree> --branch <branch> --base <base-ref> --harness <harness> --model <model> --thinking <level> --estimate <minutes> --brief <abs-brief> --log <abs-log> -- <command...>
-   ```
-
-   Keep JSON event streaming enabled for every CLI builder (`pi -p --mode json`, `claude -p
-   --output-format stream-json --verbose`, `codex exec --json`) so the log shows live progress and
-   the monitor can settle unreported exits. On Windows, for a CLI installed as an npm `.cmd` shim,
-   pass `node <absolute JS entry>` and the CLI flags instead of the shim. Keep logs under
-   `<state>/logs/`. Only register branches this run created (including repeat attempts on the same
-   branch). The launcher returns the absolute status path; see the JSON below.
-3. **Monitor.** On Pi, call `builder_watch` with the state folder and run id after dispatch and
-   return to the conversation. If the host app (for example Vocs Code) doesn't already provide the
-   watcher, copy `vfeature/pi/builder-wake.ts` into `~/.pi/agent/extensions/` once and install
-   `vcore` in Pi's global skills directory if it isn't already there. The extension re-arms the
-   watcher until all builders settle. To stop watching without stopping builders, call
-   `builder_unwatch` with the same state folder and run id. On Claude, start
-   `node <skills>/vcore/scripts/builders.mjs watch --state <state> --run <run>` in the background
-   and return to the conversation. It exits on a builder transition; use the exit notification and
-   re-arm it while builders are running or stalled but still alive. At the start of every turn, run
-   `node <skills>/vcore/scripts/builders.mjs status --state <state> --run <run>` to re-read every
-   builder's state, elapsed time against estimate, branch and log; use the harness's status tools
-   for isolated subagents. When the owner asks for status, run `status` and show every builder's
-   state, elapsed time against estimate, branch and log. Report each new finish, failure or stall
-   once. On Claude, rely on native background notifications or scheduled wakeups. On any other lead
-   harness, tell the owner at dispatch: "This harness can't wake me. Builders keep running; ask me
-   for status and I'll check."
-4. **Re-dispatch.** For rebases, conflict resolution, and routine review or verify fixes on a
-   builder's branch, stop any live builder with `builders.mjs stop --id <id>` (also pass
-   `--state <state> --run <run>`) and let the lead apply the fix directly on that worktree/branch.
-   After `NOT VERIFIED`, a large rework from a blocking review finding, or a builder question where
-   re-dispatching is better, resume the previous attempt's conversation instead of starting cold so
-   the builder keeps what it already read, even when it stopped mid-turn:
-   `node <skills>/vcore/scripts/builders.mjs resume-id --state <state> --run <run> --id <previous id>`
-   prints that attempt's provider resume ID from its JSON log once the log shows the harness
-   recorded part of the conversation (Pi: an assistant message; Claude: an assistant message or a
-   result; Codex: a completed item or turn); launch with the harness's resume form from
-   `../vverify/independent.md`. If it prints nothing (exit 1: no JSON log, nothing recorded yet or
-   no valid ID), or the resumed launch fails before it starts working, either have the lead take the
-   fix or start a fresh run with the same configured builder on the same branch and worktree with
-   the original brief path. Resume a harness subagent instead if it supports resuming. Give a
-   resumed builder the exact findings and failing commands with their output, or the question and
-   its answer. Use a fresh builder id and log within the same playbook run so earlier attempts stay
-   visible. Always stop a live prior attempt before reusing its worktree or conversation.
-5. **Cleanup.** After a slice lands, run
-   `node <skills>/vcore/scripts/builders.mjs cleanup --state <state> --run <run> --slice <slice>`
-   (also called by vmerge §6). At the end of every run, whatever the outcome, run the same command
-   without `--slice`. Report what was kept and why. Use the harness's cleanup tools for native
-   subagents that didn't register a status file; don't remove unregistered worktrees with the script.
-
-### Builder status JSON
-
-The launcher writes `<state>/builders/<run>/<id>.json` and sets `VOCS_BUILDER_STATUS` to its
-absolute path. The PID and start token identify the detached process-tree supervisor. `leadCwd`
-is the launcher's absolute working directory, and `leadSession` is recorded only when the launcher's
-`VOCS_CODE_SESSION_ID` is a valid session id. Older records may omit both fields.
-
-```json
-{"id":"b1","slice":"S1","harness":"pi","model":"model","thinking":"medium","worktree":"/abs/tree","branch":"builder/s1","base":"origin/develop","leadSession":"s_lead","leadCwd":"/abs/lead","pid":123,"processStartTime":"opaque OS token","processStartedAt":1796146496000,"startedAt":"ISO timestamp","estimateMinutes":8,"status":"running","log":"/abs/log","endedAt":null,"summary":"","logBytes":0,"logGrewAt":"ISO timestamp"}
-```
-
-Before exiting, the builder must read the latest JSON and atomically replace it, preserving all
-other fields (including `leadSession` and `leadCwd` when present). Set `status` to `done` or
-`failed`, `endedAt` to an ISO timestamp and `summary` to one line. If the builder exits without
-doing so, the supervisor records the exit and the monitor settles the record from it, adding
-`exit`: `code`, `signal`, `at`, the harness's last `message` on one line, `error` for a provider or
-turn error, and `final` when that message closed the latest finished turn of the JSON stream.
-Plain (non-JSON) output is never `final`. Exit 0 with a final message, no error and no live
-descendants settles **`unreported`**: the builder finished but only it can say `done`, so read the
-last message in the summary, then verify it like `done` or re-dispatch. Anything else settles
-`failed`, with how it exited and its last output in the summary; read that before re-dispatching.
-With no recorded exit (the supervisor itself was killed) the record is `failed`. If descendants
-outlived it, the record is `failed` and the summary says how many are still running, so stop or
-clean up that builder. It marks a live builder `stalled` after 15 minutes with neither log growth
-nor a new descendant process (`logGrewAt` records the last of either), or after more than twice its
-estimate. A stall is not a stop. `stop` and cleanup take a fresh process snapshot and stop every
-live descendant, deepest first. The watcher may add `watchReportedStatus`; preserve it as well. The
-default poll interval is a quarter of the shortest pending estimate, clamped to 1–5 minutes. Each
-watch caps its wait at twice the largest pending estimate at launch; a timeout does not mean all
-builders settled.
 
 ## Done means
 
