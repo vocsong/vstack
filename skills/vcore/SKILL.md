@@ -42,8 +42,7 @@ When none fits, say so and work normally; note the gap in the run record so `vre
    order as JSON and see migration warnings on stderr (`<skills>` is the installed skills directory). Playbook overlay files are `feature-map.md`, `standards.md`, `merge.md`, Markdown under `formal/`,
    `notes/<skill>.md` (extra steps or rules for one skill, applied on top of its body) and
    `overrides/<skill>.md` (replaces one skill's body entirely; keep these vcore rules unless it
-   says otherwise). For `vfeature`, set `Builder: <harness> · <model> · <thinking>` in
-   `notes/vfeature.md` to override the bundled builder default. Policy is not overlay content.
+   says otherwise). Policy is not overlay content.
 4. **Select the verification profiles.** Run the pinned CLI through `node <skills>/vcore/scripts/engine.mjs`
    (see `vverify`). The base tree selects the engine profile: `.vstack/policy.json` → `project`;
    no root `.vstack` entry → `starter`; `.vstack` without `.vstack/policy.json` → `unknown`

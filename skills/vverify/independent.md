@@ -46,8 +46,8 @@ as builder-only.
 
 ## Designers (read-only)
 
-For parallel architecture proposals, use one of these read-only CLI recipes, not a verifier or
-builder command. Diff reviews use the pinned routes in [vreview](../vreview/SKILL.md#dispatch-and-auth).
+For parallel architecture proposals, use one of these read-only CLI recipes, not a verifier
+command. Diff reviews use the pinned routes in [vreview](../vreview/SKILL.md#dispatch-and-auth).
 Claude reads its empty MCP config from a file (inline JSON doesn't survive PowerShell 5.1); the
 first line writes it and runs unchanged in Bash and PowerShell:
 
@@ -57,46 +57,6 @@ codex exec -s read-only -C <worktree> - < brief.md > design.out 2> design.err
 claude -p --permission-mode plan --tools Read,Grep,Glob --strict-mcp-config --mcp-config "<state folder>/empty-mcp.json" < brief.md > design.out 2> design.err
 pi -p --provider google --no-extensions --tools read,grep,find,ls < brief.md > design.out 2> design.err
 ```
-
-## Builders (write access)
-
-For a `vfeature` builder started by CLI, run in its worktree with the chosen model and thinking:
-
-```bash
-codex exec --json -m <model> -c model_reasoning_effort=<level> -s workspace-write -C <worktree> --add-dir <state folder> - < builder-brief.md > build.out 2> build.err
-claude -p --output-format stream-json --verbose --model <model> --effort <level> --permission-mode acceptEdits --allowedTools "Bash,Read,Edit,Write,Grep,Glob" < builder-brief.md > build.out 2> build.err
-pi -p --mode json --model <model> --thinking <level> < builder-brief.md > build.out 2> build.err
-```
-
-Keep the JSON output flags. They stream events to the log as the builder works; without them Pi's
-log stays empty until exit and the builder monitor can't see progress. They also let the monitor
-settle a builder that exits without writing its status: only a JSON stream shows whether the last
-turn finished, so plain output always settles `failed`.
-
-To resume a previous attempt (`vfeature` re-dispatch), get its provider resume ID with
-`builders.mjs resume-id` and pipe the fix brief into the same command with the harness's resume form.
-Codex `exec resume` takes no `-s`, `-C` or `--add-dir`: it runs in the launcher's working
-directory (the worktree), and the sandbox and the state folder's write access (the cold launch's
-`--add-dir`) come from `-c`, so the builder can still write its status file. The state folder sits
-in single quotes, a TOML literal string, so a Windows path's backslashes stay as they are. If the
-path contains an apostrophe, write it with forward slashes in a TOML basic string instead, as in
-`-c "sandbox_workspace_write.writable_roots=[\"C:/Work/O'Brien/.vstack-state\"]"`.
-
-```bash
-codex exec resume --json -m <model> -c model_reasoning_effort=<level> -c 'sandbox_mode="workspace-write"' -c "sandbox_workspace_write.writable_roots=['<state folder>']" <resume id> - < fix-brief.md > build.out 2> build.err
-claude -p --resume <resume id> --output-format stream-json --verbose --model <model> --effort <level> --permission-mode acceptEdits --allowedTools "Bash,Read,Edit,Write,Grep,Glob" < fix-brief.md > build.out 2> build.err
-pi -p --mode json --session <resume id> --model <model> --thinking <level> < fix-brief.md > build.out 2> build.err
-```
-
-Use the harness's own effort levels. If it rejects the configured model or effort, follow
-`vfeature`'s preflight hold; don't drop the flag or substitute a level silently.
-
-The builder brief names the spec and slice, the files it owns and must not touch, the seams, the
-shared notes file, the state folder's absolute path, and "follow `<absolute path to the v* skills>/vverify/SKILL.md`
-§1–3 and stop; the lead runs §4–5". Include the glossary path in the builder's checkout if present
-and any newly settled terms. Give absolute paths: a builder running in another worktree can't
-resolve `../` paths relative to your skill files. Add: "Don't write `runs.jsonl`; the lead keeps
-the run record."
 
 ## Verifier brief
 

@@ -46,7 +46,7 @@ then Pi. The same route can run both axes, but launch two separate processes wit
 Run the owning CLI from the review worktree using its existing login.
 Do not pass a Claude model to a Pi subagent (or a GPT model to a Claude subagent): changing the
 model doesn't switch harnesses or make the other CLI's login available. Never copy credentials or
-change auth settings to make a review run. These are reviewer routes; verifier and builder dispatch are unchanged.
+change auth settings to make a review run. These are reviewer routes; verifier dispatch is unchanged.
 
 Save the committed diff (`git diff <base>...HEAD`) and each axis's brief under `<state>/logs/`.
 Use absolute paths in the brief and separate stdout/stderr files per axis, round and attempt. In

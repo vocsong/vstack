@@ -102,14 +102,16 @@ describe('bundled v* playbook skills', hostTimeout, () => {
     assert.ok((text).includes('Do not advance an incomplete review'));
   });
 
-  test('routes single-slice vfeature paths to the lead and multi-slice large runs through builder dispatch', () => {
+  test('builds every vfeature slice directly in the lead session without builder agents or subagents', () => {
     const text = readFileSync(path.join(skillsDir, 'vfeature', 'SKILL.md'), 'utf8');
-    const small = text.split(/^## .*Small path/m)[1]?.split(/^## /m)[0];
-    const large = text.split(/^## .*Large path/m)[1]?.split(/^## /m)[0];
-    assert.match(small, /single slice/i);
-    assert.match(small, /no builder/i);
-    assert.ok((large).includes('[Dispatch a builder](#dispatch-builders)'));
-    assert.match(large, /two or more independent slices/i);
+    const small = text.split(/^## .*Small path/m)[1]?.split(/^## /m)[0]?.replace(/\s+/g, ' ');
+    const large = text.split(/^## .*Large path/m)[1]?.split(/^## /m)[0]?.replace(/\s+/g, ' ');
+    assert.match(text.replace(/\s+/g, ' '), /Do not dispatch builder agents or subagents/i);
+    assert.match(small, /directly in this session/i);
+    assert.match(large, /Build slices directly, one at a time/i);
+    assert.match(large, /Do not dispatch builder agents or subagents/i);
+    assert.doesNotMatch(text, /^## Dispatch builders\r?$/m);
+    assert.doesNotMatch(text, /builder_watch|VOCS_BUILDER_STATUS|Builder: <harness>/);
   });
 
   test('keeps integrated acceptance separate from slice merges', () => {
@@ -152,53 +154,9 @@ describe('bundled v* playbook skills', hostTimeout, () => {
     }
   });
 
-  test('spells out vfeature builder precedence, the preflight hold and dispatch notice', () => {
-    const text = readFileSync(path.join(skillsDir, 'vfeature', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
-    assert.ok((text).includes('`Builder: <harness> · <model> · <thinking>`'));
-    assert.ok((text).includes('the later overlay layer wins'));
-    assert.ok((text).includes('hold before creating any worktree or starting any builder'));
-    assert.ok((text).includes('On Pi, call `builder_watch` with the state folder and run id after dispatch'));
-    assert.ok((text).includes('copy `vfeature/pi/builder-wake.ts` into `~/.pi/agent/extensions/` once'));
-    assert.ok((text).includes('On Claude, rely on native background notifications or scheduled wakeups'));
-    assert.ok((text).includes("This harness can't wake me. Builders keep running; ask me for status and I'll check."));
-  });
-
-  test('marks an unavailable builder as a gate in vfeature dispatch', () => {
-    const text = readFileSync(path.join(skillsDir, 'vfeature', 'SKILL.md'), 'utf8');
-    const dispatch = text.split(/^## Dispatch builders\r?$/m)[1]?.split(/^## /m)[0];
-    assert.ok((dispatch).includes('**Gate: builder unavailable.**'));
-  });
-
-  test('routes routine vfeature fixes to the lead and large reworks through resumed builders', () => {
-    const text = readFileSync(path.join(skillsDir, 'vfeature', 'SKILL.md'), 'utf8');
-    const dispatch = text.split(/^## Dispatch builders\r?$/m)[1]?.split(/^## /m)[0];
-    const rule = dispatch?.match(/^\d+\. \*\*Re-dispatch\.\*\*[^\r\n]*(?:\r?\n {3}[^\r\n]*)*/m)?.[0].replace(/\s+/g, ' ') ?? '';
-    assert.ok((rule).includes('NOT VERIFIED'));
-    assert.ok((rule).includes('rebases, conflict resolution, and routine review or verify fixes'));
-    assert.ok((rule).includes('builders.mjs resume-id'));
-    assert.ok((rule).includes('the original brief path'));
-    assert.ok((rule).includes('the exact findings and failing commands'));
-    assert.ok((rule).includes('Resume a harness subagent instead if it supports resuming'));
-    assert.ok((text).includes('unreported'));
-  });
-
-  test('tells the lead how to answer status requests and stop a prior attempt', () => {
-    const text = readFileSync(path.join(skillsDir, 'vfeature', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
-    assert.ok((text).includes("When the owner asks for status, run `status` and show every builder's state, elapsed time against estimate, branch and log"));
-    assert.ok((text.split('**Re-dispatch.**')[1]?.split('**Cleanup.**')[0]).includes('builders.mjs stop --id <id>'));
-  });
-
-  test('wires the bundled builder lifecycle into dispatch, monitoring, and cleanup', () => {
-    const feature = readFileSync(path.join(skillsDir, 'vfeature', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
+  test('keeps builders.mjs cleanup wired in vmerge for existing builder records', () => {
     const merge = readFileSync(path.join(skillsDir, 'vmerge', 'SKILL.md'), 'utf8').split('## 6. After merge')[1];
     assert.equal(existsSync(path.join(skillsDir, 'vcore', 'scripts', 'builders.mjs')), true);
-    for (const action of ['start', 'status', 'watch', 'resume-id', 'cleanup', 'sweep']) {
-      assert.ok((feature).includes(`node <skills>/vcore/scripts/builders.mjs ${action}`));
-    }
-    assert.ok((feature).includes('At the start of every turn'));
-    assert.ok((feature).includes('watch --state <state> --run <run>` in the background'));
-    assert.ok((feature).includes('whatever the outcome'));
-    assert.ok((feature).includes('VOCS_BUILDER_STATUS'));
     assert.ok((merge).includes('builders.mjs cleanup --state <state> --run <run> --slice <slice>'));
   });
 
