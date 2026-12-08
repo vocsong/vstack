@@ -48,8 +48,8 @@ function isAncestor(cwd, older, newer) {
  *   base policy digest, and name the control's check on both sides.
  *
  * Where the control records fixture digests the inputs must match them (a replay file is both
- * fixtures). Where it does not yet (a proposal), the proof reports the digests to record through
- * protected review. The inputs come from a trusted runner; they are not signed.
+ * fixtures). Where it does not yet, the result is UNBOUND (exit 2) with the refs to record
+ * through protected review. The inputs come from a trusted runner; they are not signed.
  */
 function prove(cwd, v) {
   assertCommit(v.base);
@@ -116,8 +116,26 @@ function proveRatchet(cwd, v, record, recordedRefs, value) {
   }
   const proven = ['PASS', 'PASS_WITH_EXCEPTIONS'].includes(value.positive.outcome) && value.negative.outcome === 'FAIL';
   if (!proven) reasons.push({ code: 'CONTROL_NOT_PROVEN', detail: `positive ${value.positive.outcome}, negative ${value.negative.outcome}; need PASS and FAIL` });
-  value.result = proven ? 'PROVEN' : 'NOT_PROVEN';
-  return { value, exitCode: proven ? exitCodes.PASS : exitCodes.FAIL };
+  return settle(value, proven);
+}
+
+/**
+ * The same fixtures would satisfy any control that shares the ratchet or check, so a proof
+ * binds a control version only through the digests that version records. Right outcomes with
+ * nothing recorded are UNBOUND: record the reported refs through protected review, then prove again.
+ */
+function settle(value, proven) {
+  if (!proven) {
+    value.result = 'NOT_PROVEN';
+    return { value, exitCode: exitCodes.FAIL };
+  }
+  if (!value.fixturesRecorded) {
+    value.result = 'UNBOUND';
+    value.reasons.push({ code: 'FIXTURES_NOT_RECORDED', detail: 'outcomes are right, but this control version records no fixture digests; record the reported refs, then prove again' });
+    return { value, exitCode: exitCodes.BLOCKED };
+  }
+  value.result = 'PROVEN';
+  return { value, exitCode: exitCodes.PASS };
 }
 
 function proveReplay(cwd, v, record, recordedRefs, value) {
@@ -133,6 +151,7 @@ function proveReplay(cwd, v, record, recordedRefs, value) {
   const candidate = replay.binding?.candidate;
   value.replay = { file: input.where, ref, base: replay.binding?.base ?? null, candidate: candidate ?? null, result: replay.result ?? null };
   if (recordedRefs.some(r => r && r !== ref)) reasons.push({ code: 'FIXTURE_DIGEST_MISMATCH', detail: 'the replay does not match the fixture digests recorded in the control' });
+  value.fixturesRecorded = recordedRefs.every(r => r === ref);
   if (replay.binding?.base !== v.base) reasons.push({ code: 'REPLAY_BINDING_MISMATCH', detail: 'the replay was not run against --base' });
   if (typeof candidate !== 'string' || !commitId.test(candidate) || !isAncestor(cwd, v.base, candidate)) {
     reasons.push({ code: 'REPLAY_BINDING_MISMATCH', detail: 'the replay candidate is not a descendant of --base' });
@@ -147,10 +166,16 @@ function proveReplay(cwd, v, record, recordedRefs, value) {
     }
   }
   if (reasons.length) return { value, exitCode: exitCodes.BLOCKED };
-  const proven = replay.result === 'CONFIRMED';
-  if (!proven) reasons.push({ code: 'CONTROL_NOT_PROVEN', detail: `replay ${replay.result}; need CONFIRMED (red on the base, green on the candidate)` });
-  value.result = proven ? 'PROVEN' : 'NOT_PROVEN';
-  return { value, exitCode: proven ? exitCodes.PASS : exitCodes.FAIL };
+  // Replay confirms one named test. A control is enforced by the whole check, so its positive
+  // side must pass outright and its negative side must fail.
+  value.replay.checkStatus = { baseline: replay.baseline?.status ?? null, candidate: replay.candidate?.status ?? null };
+  const notes = (replay.reasons ?? []).map(r => r?.code).filter(Boolean);
+  const proven = replay.result === 'CONFIRMED' && replay.baseline?.status === 'FAIL' && replay.candidate?.status === 'PASS' && !notes.length;
+  if (!proven) {
+    reasons.push({ code: 'CONTROL_NOT_PROVEN', detail: `replay ${replay.result}, base check ${replay.baseline?.status}, candidate check ${replay.candidate?.status}` +
+      `${notes.length ? ` (${notes.join(', ')})` : ''}; need CONFIRMED with the base check failing and the candidate check passing` });
+  }
+  return settle(value, proven);
 }
 
 /** vstack controls list|diff|prove — read-only; no subcommand proposes, approves or activates a control. */

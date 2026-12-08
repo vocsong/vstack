@@ -132,6 +132,15 @@ test('audit resolves the exact repository root and sees every root entry', t => 
     const other = r.cli('audit', '--workspace', spaced);
     assert.equal(other.code, 0, other.out);
     assert.notEqual(other.json.revision, a, 'the trailing-space repository is audited, not its sibling');
+    // Likewise a trailing carriage return, which Git prints before its own line feed.
+    const carriage = `${r.cwd}\r`;
+    mkdirSync(carriage);
+    execFileSync('git', ['init', '-qb', 'main'], { cwd: carriage });
+    execFileSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'cr'], { cwd: carriage });
+    t.after(() => rmSync(carriage, { recursive: true, force: true }));
+    const cr = r.cli('audit', '--workspace', carriage);
+    assert.equal(cr.code, 0, cr.out);
+    assert.notEqual(cr.json.revision, a);
   }
   // A .vstack gitlink is a root entry, so policy selection expects project policy.
   r.git('update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},.vstack`);

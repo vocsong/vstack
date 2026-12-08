@@ -11,7 +11,7 @@ None of them writes to the repository, turns on a hook or changes a policy.
 | `vstack recommend` | Ranks deterministic gap fixes (check, then test, then text) and turns repeated observations into control proposals | 0, or 2 when an input is invalid |
 | `vstack controls list` | Shows the control records at one commit | 0, or 2 when a record is invalid |
 | `vstack controls diff` | Compares the trusted base registry with a candidate's and lists every change for protected review | 0, 2 base invalid, 4 untrusted change |
-| `vstack controls prove` | Proves a control: a ratchet control's positive fixture passes and negative fails, or a check control's replay is confirmed | 0 proven, 1 not proven, 2 blocked |
+| `vstack controls prove` | Proves a control: a ratchet control's positive fixture passes and negative fails, or a check control's replay is confirmed | 0 proven, 1 not proven, 2 blocked or unbound |
 | `vstack ratchet` | Compares a candidate's findings with the approved baseline in the base tree | 0 `PASS`, 1 `FAIL`, 2 `BLOCKED`, 6 `PASS_WITH_EXCEPTIONS` |
 | `vstack ratchet adapt` | Converts a scanner's own files into a baseline or findings (`static-budget` today) | 0, 2 bad input |
 | `vstack eval` | Ingests [eval-run](../schemas/eval-run.schema.json) records and summarizes each comparison | 0 accepted, 2 blocked |
@@ -83,13 +83,21 @@ change lands the record on the protected branch.
 findings at the revision the fixture names, then compares both against the baseline at `--base`.
 The controller picks `--revision` from the protected branch, just as it picks `--base`. When the
 base already holds the control, its enforcement must be unchanged at `--revision`. If the control
-records fixture digests, the files must match them. For a proposal, the proof reports the `ref`
-values to record.
+records fixture digests, the files must match them.
+
+The same fixtures would satisfy any control that shares the ratchet or check. So a proof binds a
+control version only through the digests that version records. When the outcomes are right but
+the control records no digests yet, the result is `UNBOUND` (exit 2) and lists the `ref` values.
+Record them through protected review, then prove the new version: that run gives `PROVEN`.
 
 A control enforced by a check (adapter `check` or `replay`) is proved with `--replay`, the JSON
-output of `vstack replay` for that check. The replay must be `CONFIRMED` (red on the base, green
-on the candidate), run against `--base` under the policy at `--base`, with the control's check on
-both sides. Its digest stands for both fixture refs.
+output of `vstack replay` for that check. The replay must be `CONFIRMED`, run against `--base`
+under the policy at `--base`, with the control's check on both sides. The check as a whole must
+fail on the base and pass on the candidate: replay can confirm one named test while another
+fails, and that doesn't prove the control. The replay's digest stands for both fixture refs.
+
+Fixture files and replay output aren't signed. Produce them with the trusted runner that
+verifies your changes, not in the candidate's own session.
 
 ```sh
 vstack controls prove --workspace "$WORKSPACE" --base "$BASE" --control C-GRANT --replay "$STATE/grant.replay.json"

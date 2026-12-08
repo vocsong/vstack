@@ -110,7 +110,8 @@ export function compareRatchet({ cwd, base, candidate, ratchet, findingsBytes, f
     const read = new Set(parsed.scanned.paths);
     const candidateView = openTree(cwd, candidate);
     const withFindings = new Set(current.entries.map(e => e.path));
-    const unscanned = [...new Set(baseline.entries.map(e => e.path))]
+    // Follow renames: renamed debt must be read at its new path, or it is unaccounted for.
+    const unscanned = [...new Set(baseline.entries.map(e => renames.get(e.path) ?? e.path))]
       .filter(path => candidateView.has(path) && !read.has(path) && !withFindings.has(path)).sort();
     if (unscanned.length) block('UNSCANNED_PATH', `baseline debt sits in files the scanner did not read: ${unscanned.slice(0, 20).join(', ')}`);
     if (reasons.length) return done();

@@ -149,6 +149,14 @@ test('VS-T06: moves are detected only through renames; scanner, rule or config d
   assert.equal(noRename.code, 1);
   assert.equal(noRename.json.summary.new, 2);
   assert.equal(noRename.json.summary.removed, 2);
+  // A renamed file the scanner skipped is unaccounted for at its new path, not removed debt.
+  const skippedRename = r.ratchet(base, moved, findings(moved, legacy.filter(f => f.path !== 'src/a.js'),
+    { scanned: { paths: ['src/b.js', 'src/c.js', 'src/d.js', 'src/e.js', 'src/f.js'] } }));
+  assert.equal(skippedRename.code, 2, skippedRename.out);
+  assert.match(skippedRename.json.reasons[0].detail, /src\/moved\.js/);
+  const readRename = r.ratchet(base, moved, findings(moved, legacy.filter(f => f.path !== 'src/a.js'),
+    { scanned: { paths: ['src/b.js', 'src/c.js', 'src/d.js', 'src/e.js', 'src/f.js', 'src/moved.js'] } }));
+  assert.equal(readRename.code, 0, 'read and clean at the new path: the debt really is gone');
 
   const blocked = (list, extra) => r.ratchet(base, candidate, findings(candidate, list, extra));
   const cases = [
@@ -280,9 +288,10 @@ test('VS-T04: a ratchet control is proved when its positive fixture passes and i
   const prove = (...args) => r.cli('controls', 'prove', '--workspace', r.cwd, '--base', base, '--control', 'C-NO-NEW-EDGES', ...args);
 
   const proof = prove('--positive', positive, '--negative', negative);
-  assert.equal(proof.code, 0, proof.out);
-  assert.equal(proof.json.result, 'PROVEN');
+  assert.equal(proof.code, 2, proof.out);
+  assert.equal(proof.json.result, 'UNBOUND', 'right outcomes, but this control version records no fixtures yet');
   assert.equal(proof.json.fixturesRecorded, false);
+  assert.deepEqual(proof.json.reasons.map(x => x.code), ['FIXTURES_NOT_RECORDED']);
   assert.deepEqual([proof.json.positive.revision, proof.json.positive.outcome, proof.json.negative.revision, proof.json.negative.outcome], [good, 'PASS', bad, 'FAIL']);
   assert.deepEqual(proof.json.control, { id: 'C-NO-NEW-EDGES', version: 1, state: 'proposed', sha256: proof.json.control.sha256, path: '.vstack/controls/C-NO-NEW-EDGES.json' });
   const swapped = prove('--positive', negative, '--negative', positive);
@@ -296,6 +305,7 @@ test('VS-T04: a ratchet control is proved when its positive fixture passes and i
   const validated = r.commit('validate control');
   const recorded = prove('--revision', validated, '--positive', positive, '--negative', negative);
   assert.equal(recorded.code, 0, recorded.out);
+  assert.equal(recorded.json.result, 'PROVEN');
   assert.equal(recorded.json.fixturesRecorded, true);
   assert.equal(recorded.json.control.version, 2);
   const tampered = prove('--revision', validated, '--positive', r.file(findings(good, legacy.slice(2))), '--negative', negative);
@@ -339,16 +349,32 @@ test('VS-T04: a check control is proved by a confirmed replay bound to the base,
   const replayFile = r.file(replayed.out);
   const prove = (file, extra = []) => r.cli('controls', 'prove', '--workspace', r.cwd, '--base', base, '--control', 'C-GRANT', '--replay', file, ...extra);
 
-  const proof = prove(replayFile);
+  const unbound = prove(replayFile);
+  assert.equal(unbound.code, 2, unbound.out);
+  assert.equal(unbound.json.result, 'UNBOUND', 'the same replay would fit any control on this check until a version records it');
+  assert.deepEqual([unbound.json.replay.base, unbound.json.replay.candidate, unbound.json.replay.result], [base, candidate, 'CONFIRMED']);
+  assert.deepEqual(unbound.json.replay.checkStatus, { baseline: 'FAIL', candidate: 'PASS' });
+  // The owner records the replay digest in a later trusted revision; only that version is proved.
+  const ref = unbound.json.replay.ref;
+  r.write({ '.vstack/controls/C-GRANT.json': { ...control, version: 2, state: 'validated',
+    evidence: { reproRefs: [ref], positiveFixtureRef: ref, negativeFixtureRef: ref } } });
+  const validated = r.commit('validate C-GRANT');
+  const proof = prove(replayFile, ['--revision', validated]);
   assert.equal(proof.code, 0, proof.out);
   assert.equal(proof.json.result, 'PROVEN');
-  assert.deepEqual([proof.json.replay.base, proof.json.replay.candidate, proof.json.replay.result], [base, candidate, 'CONFIRMED']);
-  assert.deepEqual([proof.json.control.id, proof.json.control.version], ['C-GRANT', 1]);
+  assert.deepEqual([proof.json.control.id, proof.json.control.version, proof.json.fixturesRecorded], ['C-GRANT', 2, true]);
+  const another = r.file(replayed.out.replace('"CONFIRMED"', '"CONFIRMED" '));
+  assert.ok(prove(another, ['--revision', validated]).json.reasons.some(x => x.code === 'FIXTURE_DIGEST_MISMATCH'),
+    'a different replay file cannot borrow the recorded proof');
 
   const edited = mutate => r.file(JSON.stringify(mutate(JSON.parse(replayed.out))));
   const notConfirmed = prove(edited(x => ({ ...x, result: 'INCONCLUSIVE' })));
   assert.equal(notConfirmed.code, 1);
   assert.equal(notConfirmed.json.result, 'NOT_PROVEN');
+  // Replay can confirm the named test while the check as a whole fails; that does not prove the control.
+  const checkFailed = prove(edited(x => ({ ...x, candidate: { ...x.candidate, status: 'FAIL' }, reasons: [{ code: 'CANDIDATE_NOT_PASSING', detail: 'other test failed' }] })));
+  assert.equal(checkFailed.code, 1, checkFailed.out);
+  assert.match(checkFailed.json.reasons.at(-1).detail, /candidate check FAIL/);
   for (const [mutate, why] of [
     [x => ({ ...x, binding: { ...x.binding, base: candidate } }), 'another base'],
     [x => ({ ...x, binding: { ...x.binding, policySha256: 'f'.repeat(64) } }), 'another policy'],

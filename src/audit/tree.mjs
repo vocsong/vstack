@@ -5,8 +5,8 @@ const maxBytes = 256 * 1024;
 
 /** The repository root for a workspace path, so a subdirectory never narrows what is read. */
 export function repoRoot(workspace) {
-  // Strip only Git's line ending: a trailing space is part of a valid POSIX path.
-  const top = git(realpathSync.native(workspace), 'rev-parse', '--show-toplevel').toString('utf8').replace(/\r?\n$/, '');
+  // Strip only Git's own line feed: a trailing space or carriage return is part of a valid POSIX path.
+  const top = git(realpathSync.native(workspace), 'rev-parse', '--show-toplevel').toString('utf8').replace(/\n$/, '');
   return realpathSync.native(top);
 }
 

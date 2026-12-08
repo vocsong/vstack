@@ -349,8 +349,11 @@ Decisions taken while building, within the settled scope:
 - **`vstack controls prove`** reads the control from `--revision`, which the controller chooses
   from the protected branch just as it chooses `--base`. When the base already holds the
   control, its enforcement must be unchanged there. A ratchet control is proved with findings
-  fixtures. A check control is proved with a `vstack replay` output, which must be `CONFIRMED` and
-  bound to `--base`, the base policy digest and the control's check.
+  fixtures. A check control is proved with a `vstack replay` output, which must be `CONFIRMED`,
+  bound to `--base`, the base policy digest and the control's check, and show the whole check
+  failing on the base and passing on the candidate. A proof binds a control version only through
+  the fixture digests that version records. Right outcomes with nothing recorded give `UNBOUND`
+  (exit 2), so one replay cannot be relabeled as the proof of another control on the same check.
 - **`vstack eval` only ingests.** It blocks a run in any of these cases:
   - its profiles differ in more than the variable under test;
   - it is graded by the system under test;
@@ -365,4 +368,7 @@ Decisions taken while building, within the settled scope:
 
 Not built here, and left for a later slice: ingesting a real CE3 record (DI4). The proof inputs
 (findings files and replay output) come from a trusted runner and are not signed; signing them
-is also left for later.
+is also left for later. In the same way, an eval-run record's grader, suite and live approval are
+declarations. Digest pins bind them to values the controller trusts, but vstack does not
+establish who graded a run or who approved its spend. Domain maturity counts only a rule's
+`require` list, not checks the planner adds by risk level, so it can understate a domain.
