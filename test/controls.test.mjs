@@ -46,7 +46,12 @@ test('a candidate registry never takes effect and must follow the lifecycle', ()
   const stale = diffControls(base, registry(control({ intent: 'weaker' }), control({ id: 'C-KEEP' })));
   assert.deepEqual(stale.reasons.map(r => r.code), ['CONTROL_VERSION_NOT_INCREASED']);
   const backwards = diffControls(registry(control({ state: 'validated', evidence: proved })), registry(control({ version: 2 })));
-  assert.deepEqual(backwards.reasons.map(r => r.code), ['INVALID_TRANSITION', 'CANDIDATE_CONTROL_UNTRUSTED']);
+  assert.deepEqual(backwards.reasons.map(r => r.code), ['INVALID_TRANSITION', 'EVIDENCE_REMOVED', 'CANDIDATE_CONTROL_UNTRUSTED']);
+  // Retiring with a risk acceptance still keeps the evidence (spec section 2).
+  const liveForRetire = control({ state: 'active', evidence: proved, approval });
+  const wiped = diffControls(registry(liveForRetire), registry({ ...liveForRetire, version: 2, state: 'retired', evidence: { reproRefs: [] },
+    retirement: { rationale: 'obsolete', riskAcceptance: 'owner accepts' } }));
+  assert.ok(wiped.reasons.some(r => r.code === 'EVIDENCE_REMOVED' && /sha256:a{64}/.test(r.detail)));
   // VS-T07: an active control quietly narrowed under the same state is still an untrusted change.
   const live = control({ state: 'active', evidence: proved, approval });
   const narrowed = diffControls(registry(live), registry({ ...live, version: 2, scope: { paths: ['engine/legacy/**'], risk: 'V1' } }));

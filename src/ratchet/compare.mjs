@@ -13,23 +13,33 @@ function isAncestor(cwd, base, candidate) {
   try { git(cwd, 'merge-base', '--is-ancestor', base, candidate); return true; } catch { return false; }
 }
 
-/** Evaluation date of the candidate: its committer time in UTC, so expiry is reproducible. */
-function evaluatedAt(cwd, candidate) {
-  const seconds = Number(git(cwd, 'show', '-s', '--format=%ct', candidate).toString('utf8').trim());
-  return new Date(seconds * 1000).toISOString();
+const committed = (cwd, commit) => Number(git(cwd, 'show', '-s', '--format=%ct', commit).toString('utf8').trim()) * 1000;
+
+/**
+ * The date exceptions expire against. A trusted caller may supply it (`--evaluated-at`, for
+ * example today's date from the controller). Otherwise it is the later of the base and candidate
+ * committer times in UTC: reproducible, and never earlier than the trusted base, so a backdated
+ * candidate cannot revive an exception that had expired when the base was committed.
+ */
+function clock(cwd, base, candidate, supplied) {
+  if (supplied !== undefined) return { evaluatedAt: supplied, clock: 'supplied' };
+  return { evaluatedAt: new Date(Math.max(committed(cwd, base), committed(cwd, candidate))).toISOString(), clock: 'commit-dates' };
 }
+
+/** Path comparison for protected inputs folds case: a checkout on a case-insensitive filesystem reads TOOLS/x as tools/x. */
+const fold = value => value.toLowerCase();
 
 /**
  * Compare a candidate's normalized findings with the approved baseline in the trusted base tree
  * (spec section 3). New, worsened or forbidden findings fail even when the total falls; anything
  * that makes the comparison untrustworthy blocks instead of passing.
  */
-export function compareRatchet({ cwd, base, candidate, ratchet, findingsBytes, findingsSha256 }) {
+export function compareRatchet({ cwd, base, candidate, ratchet, findingsBytes, findingsSha256, evaluatedAt }) {
   const reasons = [];
   const block = (code, detail) => reasons.push({ code, detail });
   const report = {
     schemaVersion: 1, kind: 'ratchet', ratchet: ratchet ?? null,
-    binding: { base: base ?? null, candidate: candidate ?? null, evaluatedAt: null },
+    binding: { base: base ?? null, candidate: candidate ?? null, evaluatedAt: null, clock: null },
     baseline: null, findingsSha256: findingsBytes ? sha256(findingsBytes) : null, scanner: null, configSha256: null,
     outcome: 'BLOCKED', summary: Object.fromEntries(outcomes.map(o => [o, 0])), findings: [], reasons,
   };
@@ -44,7 +54,7 @@ export function compareRatchet({ cwd, base, candidate, ratchet, findingsBytes, f
     block('BASE_NOT_ANCESTOR', 'base is not an ancestor of the candidate');
     return done();
   }
-  report.binding.evaluatedAt = evaluatedAt(cwd, candidate);
+  Object.assign(report.binding, clock(cwd, base, candidate, evaluatedAt));
 
   const baselinePath = `${ratchetsDir}/${ratchet}.json`;
   const baseView = openTree(cwd, base);
@@ -63,7 +73,8 @@ export function compareRatchet({ cwd, base, candidate, ratchet, findingsBytes, f
 
   // The candidate cannot change what it is measured against: the baseline, the registry or the scanner's own inputs.
   const { paths, renames } = changedPaths(cwd, base, candidate);
-  const guarded = paths.filter(p => p.startsWith(`${ratchetsDir}/`) || baselineRecord.protectedInputs.some(g => matchGlob(p, g)));
+  const guarded = paths.filter(p => fold(p).startsWith(`${ratchetsDir}/`) ||
+    baselineRecord.protectedInputs.some(g => matchGlob(fold(p), fold(g))));
   if (guarded.length) block('PROTECTED_INPUT_CHANGED', `candidate changes ratchet inputs it is measured by: ${guarded.join(', ')}`);
 
   let parsed;
@@ -72,13 +83,13 @@ export function compareRatchet({ cwd, base, candidate, ratchet, findingsBytes, f
   for (const e of current.errors) block(e.code, e.detail);
   if (current.errors.length) return done();
   report.scanner = parsed.scanner;
-  report.configSha256 = parsed.configSha256 ?? null;
+  report.configSha256 = parsed.configSha256;
   if (parsed.ratchet !== ratchet) block('RATCHET_MISMATCH', `findings are for ${parsed.ratchet}, not ${ratchet}`);
   if (parsed.revision !== candidate) block('REVISION_MISMATCH', 'findings were not produced for the candidate revision');
   if (!sameScanner(parsed.scanner, baselineRecord.scanner)) {
     block('SCANNER_CHANGED', `baseline was taken with ${baselineRecord.scanner.name}@${baselineRecord.scanner.version}; migrate the baseline through protected review before comparing`);
   }
-  if ((baselineRecord.configSha256 ?? null) !== (parsed.configSha256 ?? null)) block('CONFIG_CHANGED', 'scanner configuration digest differs from the baseline');
+  if (baselineRecord.configSha256 !== parsed.configSha256) block('CONFIG_CHANGED', 'scanner configuration digest differs from the baseline');
   const baseRules = new Map(baselineRecord.rules.map(r => [r.id, r]));
   const reported = new Set(parsed.rules.map(r => r.id));
   for (const rule of parsed.rules) {

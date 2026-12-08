@@ -1,8 +1,8 @@
 import { auditRepository } from '../audit/audit.mjs';
 import { recommend } from '../audit/recommend.mjs';
-import { workspaceRoot } from '../git.mjs';
+import { repoRoot } from '../audit/tree.mjs';
 import { version } from '../verify.mjs';
-import { invalidInput, parseCommand, readJSONInput, requireOptions } from './args.mjs';
+import { invalidInput, parseCommand, readJSONInputs, requireOptions } from './args.mjs';
 
 const stringOpts = ['workspace', 'revision', 'observations', 'min-occurrences'];
 const repeated = ['observations'];
@@ -18,13 +18,12 @@ export default async function run(raw) {
     requireOptions(v, ['workspace']);
     const min = v['min-occurrences'] === undefined ? 2 : Number(v['min-occurrences']);
     if (!Number.isSafeInteger(min) || min < 1 || min > 1000) throw new Error('--min-occurrences must be an integer from 1 to 1000');
-    const cwd = workspaceRoot(v.workspace);
-    const observations = (v.observations ?? []).flatMap(file => {
-      const { record, where } = readJSONInput(file, { cwd });
-      const list = Array.isArray(record) ? record : [record];
-      return list.map((item, i) => ({ record: item, where: Array.isArray(record) ? `${where}[${i}]` : where }));
-    });
+    const cwd = repoRoot(v.workspace);
+    const { inputs, reasons } = readJSONInputs(v.observations ?? [], { cwd });
+    const observations = inputs.flatMap(({ record, where }) => (Array.isArray(record) ? record : [record])
+      .map((item, i) => ({ record: item, where: Array.isArray(record) ? `${where}[${i}]` : where })));
     const result = recommend({ audit: auditRepository({ cwd, revision: v.revision }), observations, minOccurrences: min });
+    result.reasons.unshift(...reasons);
     const invalid = result.reasons.some(r => r.code !== 'DUPLICATE_OBSERVATION');
     return { value: { vstack: version, ...result }, exitCode: invalid ? 2 : 0 };
   } catch (error) { return invalidInput('recommend', error); }

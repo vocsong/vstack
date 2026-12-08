@@ -43,7 +43,16 @@ export function validateBaseline(record, { where = 'baseline', fileName } = {}) 
     seen.add(id);
     entries.push({ ...finding, ruleVersion: rule.version, fingerprint: id });
   }
+  for (const [i, exception] of record.exceptions.entries()) {
+    if (!isCalendarDate(exception.expires)) errors.push({ code, detail: `${where}: exceptions[${i}].expires: ${exception.expires} is not a calendar date` });
+  }
   return { errors, entries };
+}
+
+/** True for a real YYYY-MM-DD date; the pattern alone would accept 2026-99-99. */
+export function isCalendarDate(value) {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
 /** Validate findings and fold repeated identities into one count, keeping the highest severity. */

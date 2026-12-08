@@ -33,7 +33,7 @@ function run({ kind = 'skill', candidatePins = { skillRevision: 'vfeature@def456
     grader: { id: 'repo-tests', version: '1', digest: ref('b'), kind: 'deterministic', independent: true },
     environment: { isolation: 'native', snapshot: 'f'.repeat(40), fixturesDigest: ref('c') },
     live: { calls: false },
-    plan: { trialsPerTask: 3, tasks: 2, successThreshold: 0.8 },
+    plan: { trialsPerTask: 3, tasks: ['t-plan', 't-fix'], successThreshold: 0.8 },
     profiles: [{ id: 'base', role: 'baseline', pins: pins() }, { id: 'cand', role: 'candidate', pins: pins(candidatePins) }],
     trials,
     ...extra,
@@ -45,16 +45,19 @@ test('VS-T08: a pinned, repeated, independently graded comparison is ingested wi
   const result = ingestRun(run({ usage: (profile, task) => task === 't-plan' ? { inputTokens: profile === 'base' ? 1000 : 800, modelCalls: 2 } : undefined }));
   assert.equal(result.outcome, 'ACCEPTED', JSON.stringify(result.reasons));
   const [base, cand] = result.profiles;
-  assert.deepEqual([base.passed, base.failed, base.blocked, base.unsupported, base.graded], [4, 1, 1, 0, 5]);
-  assert.equal(base.passRate, 0.8);
-  assert.equal(base.meetsThreshold, true);
-  assert.deepEqual([cand.passed, cand.unsupported, cand.graded, cand.passRate], [5, 1, 5, 1]);
+  assert.deepEqual([base.passed, base.failed, base.blocked, base.unsupported, base.graded, base.attempted], [4, 1, 1, 0, 5, 6]);
+  // Pass rate is correct over attempted trials: the blocked trial counts against the baseline.
+  assert.equal(base.passRate, 4 / 6);
+  assert.equal(base.gradedPassRate, 0.8);
+  assert.equal(base.meetsThreshold, false);
+  assert.deepEqual([cand.passed, cand.unsupported, cand.graded, cand.passRate, cand.gradedPassRate, cand.meetsThreshold], [5, 1, 5, 5 / 6, 1, true]);
   assert.deepEqual(base.failureCategories, [{ category: 'scope-violation', trials: 1 }]);
   // Usage is reported where measured and counted as unavailable elsewhere; nothing is estimated.
   assert.deepEqual(base.usage.inputTokens, { measured: 3, unavailable: 3, min: 1000, median: 1000, max: 1000 });
   assert.deepEqual(base.usage.outputTokens, { measured: 0, unavailable: 6 });
   assert.equal(result.comparison.pin, 'skillRevision');
-  assert.ok(Math.abs(result.comparison.passRateDelta - 0.2) < 1e-9);
+  assert.ok(Math.abs(result.comparison.passRateDelta - 1 / 6) < 1e-9);
+  assert.deepEqual(result.trust, { grader: 'declared', suite: 'declared', liveApproval: 'not-needed' });
   assert.deepEqual(result.comparison.perTask.map(t => [t.task, t.baseline.passed, t.candidate.passed]), [['t-fix', 2, 2], ['t-plan', 2, 3]]);
 
   const blocked = [
@@ -62,7 +65,8 @@ test('VS-T08: a pinned, repeated, independently graded comparison is ingested wi
     [run({ candidatePins: {} }), 'NO_VARIABLE_CHANGE'],
     [run({ grader: { id: 'self', version: '1', digest: ref('b'), kind: 'model', independent: false } }), 'GRADER_NOT_INDEPENDENT'],
     [run({ live: { calls: true, route: 'anthropic/claude-sonnet-5-5' } }), 'UNAUTHORIZED_LIVE_RUN'],
-    [run({ plan: { trialsPerTask: 3, tasks: 3 } }), 'INCOMPLETE_RUN'],
+    [run({ plan: { trialsPerTask: 3, tasks: ['t-plan', 't-fix', 't-review'], successThreshold: 0.8 } }), 'INCOMPLETE_RUN'],
+    [run({ plan: { trialsPerTask: 3, tasks: ['t-plan', 't-fix'] } }), 'INVALID_EVAL_RUN'],
   ];
   for (const [record, code] of blocked) {
     const out = ingestRun(record);
@@ -78,6 +82,17 @@ test('VS-T08: a pinned, repeated, independently graded comparison is ingested wi
   const mismatched = run();
   for (const t of mismatched.trials) if (t.profile === 'cand' && t.task === 't-fix') t.task = 't-other';
   assert.ok(codes(ingestRun(mismatched)).includes('UNMATCHED_TASKS'));
+  // Both profiles swapping a planned task for an easier one still blocks: the plan names the tasks.
+  const swapped = run();
+  for (const t of swapped.trials) if (t.task === 't-fix') t.task = 't-other';
+  assert.deepEqual([...new Set(codes(ingestRun(swapped)))], ['INCOMPLETE_RUN', 'UNPLANNED_TASK']);
+  // VS-T07: a record that swaps its grader or suite cannot pass trusted pins.
+  const pinned = { graderDigest: ref('b'), suiteDigest: ref('a') };
+  assert.equal(ingestRun(run(), 'run', pinned).outcome, 'ACCEPTED');
+  assert.deepEqual(ingestRun(run(), 'run', pinned).trust, { grader: 'pinned', suite: 'pinned', liveApproval: 'not-needed' });
+  const regraded = ingestRun(run({ grader: { id: 'lenient', version: '2', digest: ref('9'), kind: 'deterministic', independent: true } }), 'run', pinned);
+  assert.deepEqual(codes(regraded), ['UNTRUSTED_GRADER']);
+  assert.deepEqual(codes(ingestRun(run({ suite: { id: 'easier', version: '1', digest: ref('8'), heldOut: true } }), 'run', pinned)), ['UNTRUSTED_SUITE']);
   assert.equal(ingestRun(run({ live: { calls: true, route: 'anthropic/claude-sonnet-5-5', approvalRef: 'owner cap 2026-12-08', budget: { limit: 5, unit: 'usd' } } })).outcome, 'ACCEPTED');
   assert.equal(ingestRun({ ...run(), extra: true }).outcome, 'BLOCKED');
   const single = run();
@@ -114,4 +129,15 @@ test('VS-T14: context-profile and skill runs stay separate, are counted once and
   assert.equal(json.kind, 'eval');
   assert.equal(cli('--run', a, '--run', a).status, 2);
   assert.equal(cli().status, 2);
+  const pinned = cli('--run', b, '--grader-digest', ref('7'));
+  assert.equal(pinned.status, 2);
+  assert.deepEqual(JSON.parse(pinned.stdout).reasons.map(r => r.code), ['UNTRUSTED_GRADER']);
+  // Every unreadable input is reported, not only the first.
+  const broken = join(dir, 'broken.json');
+  writeFileSync(broken, '{ nope');
+  const both = cli('--run', broken, '--run', join(dir, 'missing.json'), '--run', b);
+  assert.equal(both.status, 2);
+  const out = JSON.parse(both.stdout);
+  assert.equal(out.reasons.filter(r => r.code === 'INVALID_INPUT').length, 2);
+  assert.equal(out.runs.length, 1, 'the readable run is still ingested');
 });

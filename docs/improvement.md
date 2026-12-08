@@ -26,17 +26,23 @@ vstack audit --workspace "$WORKSPACE" --revision "$SHA"
 vstack recommend --workspace "$WORKSPACE" --observations "$STATE/observations.json"
 ```
 
-The audit reads Git objects at one commit (default `HEAD`). It never opens the working tree, so
-the same commit always gives byte-identical output with the same `digest`, and no discovered
-script, hook or build target can run: scripts are listed with `"executed": false`. It never
-calls `src/inventory.mjs`, which is the separate passing-test comparison inside `verify`.
+The audit reads Git objects at one commit (default `HEAD`) across the whole repository, even
+when `--workspace` is a subdirectory. It never opens the working tree, so the same commit always
+gives byte-identical output with the same `digest`. No discovered script, hook or build target
+can run: scripts are listed by name with `"executed": false` and a `commandSha256`, never with
+their body, which might hold a credential. A partial clone is refused, because reading a missing
+object would fetch it from the remote. The audit never calls `src/inventory.mjs`, which is the
+separate passing-test comparison inside `verify`.
 
 Every layer is `present`, `absent` or `unknown`. `unknown` means the audit cannot tell, not that
 nothing is there: runtime verification always is, and coverage and failure history are listed
 under `unknowns`. Layers map onto verification layers like this: static analysis is L0, testing is
-L1 and L2, formal methods are L3, and the other four have no L number. The maturity level never
-goes above `VM2`, because a static audit sees declarations, not enforcement
-(`"enforcementVerified": false`).
+L1 and L2, formal methods are L3, and the other four have no L number.
+
+Maturity has two values. `level` is what the audit itself can show, and it never goes above
+`VM1`. `declared` is what the declarations would support once enforcement is shown, up to `VM2`.
+A static audit sees declarations, not enforcement (`"enforcementVerified": false`).
+`domains` lists the policy's rules with their risk level, because maturity is judged per domain.
 
 An [observation](../schemas/observation.schema.json) is one captured failure. `vretro` writes
 them, or an owner can. It has no state, approval or enforcement field, so it can't activate
@@ -68,14 +74,17 @@ vstack controls prove --workspace "$WORKSPACE" --base "$BASE" --control C-NO-NEW
 `controls diff` takes every effective state from the base. A candidate may add `observed`,
 `triaged` or `proposed` records. Any change to a control past `proposed` exits 4, including an
 edit that keeps its state, such as narrowing an active control's scope. So do a skipped step, an
-unchanged version and a deletion. There is no command that approves or activates a control: that happens only
-when a reviewed change lands the record on the protected branch.
+unchanged version, a deletion, and dropping evidence the base recorded (retirement keeps it too).
+There is no command that approves or activates a control: that happens only when a reviewed
+change lands the record on the protected branch.
 
 `controls prove` reads the control from `--revision` (default `--base`) and each fixture's
 findings at the revision the fixture names, then compares both against the baseline at `--base`.
-If the control already records fixture digests, the files must match them. For a proposal it
-reports the `ref` values to record. Controls enforced by a check or a test are proved with
-`vstack replay`.
+The controller picks `--revision` from the protected branch, just as it picks `--base`. When the
+base already holds the control, its enforcement must be unchanged at `--revision`. If the control
+records fixture digests, the files must match them. For a proposal, the proof reports the `ref`
+values to record. A control enforced by a check is proved with `vstack replay`. That proves the
+check, but it doesn't yet bind the proof to the control record's version.
 
 ## Ratchets
 
@@ -102,10 +111,14 @@ symbol or edge), never its line or count. Repeated identities add up. The
 - **Blocks:** a missing or invalid baseline; a different scanner, configuration digest or rule
   version; a baselined rule missing from the findings; findings for another revision; a findings
   digest that differs from `--findings-sha256`; or a candidate that touches `.vstack/ratchets/**`
-  or the baseline's `protectedInputs`. A blocked comparison never passes and clears nothing.
-- **Exceptions:** each names a fingerprint, an owner, a justification, an expiry date and an
-  optional `maxCount`. Expiry is checked against the candidate's committer date in UTC, so a rerun
-  gives the same answer. An expired or exceeded exception fails.
+  or the baseline's `protectedInputs`. That last check compares paths case-insensitively, counts
+  submodule pointers, and ignores repository diff settings that could hide a change. Both files
+  must carry `configSha256`. A blocked comparison never passes and clears nothing.
+- **Exceptions:** each names a fingerprint, an owner, a justification, a calendar expiry date and
+  an optional `maxCount`. By default, expiry is checked against the later of the base and
+  candidate committer dates in UTC. That is reproducible, and a candidate can't backdate itself
+  below the base. A controller can pass `--evaluated-at YYYY-MM-DD` with the real date. An
+  expired or exceeded exception fails.
 
 Changing a baseline is its own protected change: the candidate that changes it is blocked, and
 reviewers judge it through the normal protected-path review.
@@ -114,7 +127,10 @@ reviewers judge it through the normal protected-path review.
 
 `vstack ratchet adapt` ports Vocs Code's `scripts/static-budget.json`. Each `(file, metric)`
 ceiling becomes a finding of rule `static-budget.<metric>`. A file that isn't listed keeps its
-implicit ceiling of 0. The configuration digest covers `scope` and `loggerFiles`.
+implicit ceiling of 0. The configuration digest covers `scope` and `loggerFiles`. A budget whose
+global ceiling is below the sum of its per-file ceilings is refused, since a per-file port of it
+would be looser than the original. A missing or empty measurement is refused too. Unlike Vocs
+Code's script, a file that Git sees as renamed keeps its findings rather than starting from 0.
 
 ```sh
 vstack ratchet adapt --adapter static-budget --budget scripts/static-budget.json --scanner-version "$SCANNER"
@@ -132,18 +148,24 @@ benchmark runner writes it with `variable.kind` `context-profile`; skill, rule, 
 harness evaluations use the other kinds.
 
 ```sh
-vstack eval --run "$STATE/context-run.json" --run "$STATE/skill-run.json"
+vstack eval --run "$STATE/context-run.json" --run "$STATE/skill-run.json"   --grader-digest "$GRADER_DIGEST" --suite-digest "$SUITE_DIGEST"
 ```
 
-A run is blocked when any of these holds:
+A run names its planned task IDs, trials per task and success threshold up front. It is blocked
+when any of these holds:
 
 - its profiles differ in any pin other than the one its variable names;
 - the grader isn't independent of the agent under test;
 - it made live calls without a route, an approval reference and a budget;
-- a planned task or trial is missing or duplicated;
-- the baseline and candidate ran different tasks.
+- a planned task is missing, an unplanned one appears, or a trial is missing or duplicated;
+- the baseline and candidate ran different tasks;
+- its grader or suite doesn't match the trusted `--grader-digest` or `--suite-digest`.
 
-Passed, failed, blocked and unsupported trials are counted separately. Usage is reported only
+Without those pins, the grader and suite are reported as `declared` under `trust`: ingest checks
+that the record names them, not that they are genuine. The same holds for a live run's approval
+reference. The pass rate is passed trials over attempted ones, so blocked and unsupported trials
+count against it. `gradedPassRate` leaves them out. Passed, failed, blocked and unsupported
+trials are counted separately. Usage is reported only
 where it was measured, with the unmeasured trials counted as unavailable. Runs are never pooled, a
 run ID can be ingested only once, and `promotion` is always `none`: adopting a profile, skill or
 control is a separate decision.

@@ -1,6 +1,23 @@
+import { realpathSync } from 'node:fs';
 import { assertCommit, git, listTree, readBlob } from '../git.mjs';
 
 const maxBytes = 256 * 1024;
+
+/** The repository root for a workspace path, so a subdirectory never narrows what is read. */
+export function repoRoot(workspace) {
+  const top = git(realpathSync.native(workspace), 'rev-parse', '--show-toplevel').toString('utf8').trim();
+  return realpathSync.native(top);
+}
+
+/**
+ * Refuse partial clones: reading a missing blob there makes Git fetch it from the promisor
+ * remote, which would be hidden network access from a read-only command.
+ */
+function refusePartialClone(cwd) {
+  let value = '';
+  try { value = git(cwd, 'config', '--get', 'extensions.partialclone').toString('utf8').trim(); } catch { return; }
+  if (value) throw new Error('partial clone: reading its objects can fetch from a remote; use a full clone');
+}
 
 /** Resolve a revision argument (default HEAD) to a full commit ID without reading the worktree. */
 export function resolveCommit(cwd, revision = 'HEAD') {
@@ -13,10 +30,12 @@ export function resolveCommit(cwd, revision = 'HEAD') {
 }
 
 /**
- * A read-only view of one commit's tree. Only Git objects are read: no worktree file, script or
- * hook is opened or executed, so the same commit always yields the same view.
+ * A read-only view of one commit's whole tree. Only Git objects are read: no worktree file,
+ * script or hook is opened or executed, so the same commit always yields the same view.
  */
-export function openTree(cwd, revision) {
+export function openTree(workspace, revision) {
+  const cwd = repoRoot(workspace);
+  refusePartialClone(cwd);
   const commit = resolveCommit(cwd, revision);
   const tree = git(cwd, 'rev-parse', '--verify', `${commit}^{tree}`).toString('utf8').trim();
   const files = listTree(cwd, commit).map(({ path }) => path).sort();
@@ -47,12 +66,16 @@ export function openTree(cwd, revision) {
   };
 }
 
-/** Paths changed between two commits, with renames paired (old → new). */
-export function changedPaths(cwd, base, candidate) {
+/**
+ * Paths changed between two commits, with renames paired (old → new). Repository config that
+ * would hide changes (ignored submodules, relative paths, external diff drivers) is overridden.
+ */
+export function changedPaths(workspace, base, candidate) {
   assertCommit(base);
   assertCommit(candidate);
-  const raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-    .decode(git(cwd, 'diff', '-M', '--name-status', '-z', base, candidate, '--')).split('\0');
+  const cwd = repoRoot(workspace);
+  const raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(git(cwd, 'diff', '-M', '--name-status', '-z',
+    '--ignore-submodules=none', '--no-relative', '--no-ext-diff', '--no-textconv', base, candidate, '--')).split('\0');
   const paths = new Set(), renames = new Map();
   for (let i = 0; i < raw.length && raw[i];) {
     const status = raw[i++];

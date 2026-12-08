@@ -1,6 +1,6 @@
 # Deterministic engineering and continuous improvement
 
-Status: VS0 to VS3 implemented (sections 14 and 15) · proposed 2026-12-08 · split out of the Vocs Ecosystem master specification v0.3.0 (its
+Status: VS0 to VS2 implemented, VS3 schema and ingest built with its producer pending (sections 14 and 15) · proposed 2026-12-08 · split out of the Vocs Ecosystem master specification v0.3.0 (its
 Appendix V) and checked against vstack 0.3.0 at `b5cb3bf` · amendments in
 [section 12](#12-review-amendments), plan in [section 13](#13-implementation-plan) · tracked in
 [vstack · Issue 30](https://github.com/vocsong/vstack/issues/30)
@@ -242,8 +242,10 @@ waits for a producer. Stages VS4 and VS5 get their own slices when DI3 has shipp
 - [x] DI1 Baseline — [section 14](#14-baseline-vs0)
 - [x] DI2 `vstack audit` and `vstack recommend` — [section 15](#15-as-built-vs1-to-vs3)
 - [x] DI3 Control records and `vstack ratchet` — [section 15](#15-as-built-vs1-to-vs3)
-- [x] DI4 Shared evaluation record and `vstack eval` ingest — schema and ingest done; ingesting a real
-  CE3 manifest waits for that producer ([VocsCode · Issue 942](https://github.com/vocsong/VocsCode/issues/942))
+- [ ] DI4 Shared evaluation record and `vstack eval` ingest — the schema and ingest are built and
+  tested on synthetic records ([section 15](#15-as-built-vs1-to-vs3)). Ingesting a record from the
+  real producer, CE3, waits for it ([VocsCode · Issue 942](https://github.com/vocsong/VocsCode/issues/942));
+  tick this when one ingests cleanly.
 
 ## 14. Baseline (VS0)
 
@@ -280,14 +282,16 @@ Overlaps with this specification, named so nothing is built twice:
 6. **Protected paths.** This repository's policy protects `.vstack/**`. The onboarding presets
    do not: they add a `verification-policy` rule that raises `.vstack/**` to V2 (V3 with a
    `policy-owner` approval under `strict`), with `protected: []`. Control records and ratchet
-   baselines therefore need no new policy field. The ratchet and `controls diff` refuse candidate
-   edits to their own records whatever the policy says, and `vstack recommend` suggests
+   baselines therefore need no new policy field. Whatever the policy says, a candidate's edits to
+   these records never take effect: the ratchet blocks on any change under `.vstack/ratchets/**`,
+   and `controls diff` takes every effective state from the base. `vstack recommend` suggests
    protecting `.vstack/**` where a policy does not (`R-PROTECT-CONTROLS`).
 7. **`vretro`, `vformal`, `vsetup`, `vmerge`** (A03). `vretro` already proposes ratchets; its
    proposals become observation and control records. `vformal` keeps authoring L3 checks.
-8. **Replay.** `vstack replay` already proves red on base and green on candidate for a test. A
-   control enforced by a check or replay is proved there; `vstack controls prove` covers ratchet
-   controls only.
+8. **Replay.** `vstack replay` already proves red on base and green on candidate for a test.
+   `vstack controls prove` covers ratchet controls and binds the proof to the control record. For
+   a control enforced by a check, replay proves the check but does not yet read the control
+   record or bind its version; that binding is left for a later slice (see section 15).
 
 ## 15. As built (VS1 to VS3)
 
@@ -306,27 +310,53 @@ Operator documentation is [docs/improvement.md](../improvement.md).
 Decisions taken while building, within the settled scope:
 
 - **The audit reads one commit, not the working tree.** That makes it byte-reproducible and makes
-  running a discovered script impossible rather than merely avoided.
+  running a discovered script impossible rather than merely avoided. A subdirectory workspace
+  reads the whole repository. A partial clone is refused, because reading a missing object would
+  fetch it from the remote. Script bodies are reported as SHA-256 digests, since scripts can
+  embed credentials.
+- **Maturity** reports `level`, which is what the audit itself can show and never goes above
+  `VM1`, and `declared`, which is what the declarations would support once enforcement is shown.
+  It also lists the policy's rules as risk `domains`, so a reader can judge per domain.
 - **Only the trusted tree's records count.** `controls diff` reports every effective state from
   the base and lists candidate changes for protected review. A candidate can add a control in
   `observed`, `triaged` or `proposed`. Any change to a control past `proposed` (even one that
   keeps its state), any skipped lifecycle step, an unchanged version or a deletion is a policy
-  violation (exit 4). An approval must name someone other than
-  the proposer.
+  violation (exit 4), and so is dropping any evidence the base recorded, retirement included. An
+  approval must name someone other than the proposer.
 - **Fingerprints** hash rule, rule version, path and semantic identity (a metric, symbol or
   dependency edge), never the line or the count. A finding at a new path counts as moved only
   when Git pairs the paths as a rename between base and candidate.
 - **The ratchet blocks rather than guesses** when the baseline is missing or invalid, when the
   scanner, its configuration digest or a rule version differs from the baseline, when a baselined
   rule is not reported, when the findings are for another revision, or when the candidate touches
-  `.vstack/ratchets/**` or the baseline's `protectedInputs`.
-- **Exceptions expire against the candidate's committer date in UTC,** so the same pair of
-  commits always gives the same answer.
+  `.vstack/ratchets/**` or the baseline's `protectedInputs`. That last check compares paths
+  case-insensitively, includes submodule pointers, and overrides repository diff config that
+  could hide a change. Both the baseline and the findings must carry a configuration digest.
+- **Exceptions expire against a trusted clock.** By default that is the later of the base and
+  candidate committer dates in UTC: reproducible, and a candidate cannot backdate itself below
+  the base. A controller can pass `--evaluated-at` with the real date. Expiry dates must be real
+  calendar dates.
 - **The static-budget port** maps each `(file, metric)` ceiling to one finding and keeps the
-  implicit zero for files that are not listed. Global ceilings are not separate findings, since
-  only a per-file rise can raise a total. Vocs Code can keep its own script until it switches to
-  `vstack ratchet adapt` and `vstack ratchet` in its CI.
-- **`vstack eval` only ingests.** It refuses a comparison whose profiles differ in more than the
-  variable under test, one graded by the system under test, one with live calls but no route,
-  approval and budget, and one with missing or duplicate trials. Runs are never pooled, and
-  `promotion` is always `none`.
+  implicit zero for files that are not listed. It refuses a budget whose global ceiling is below
+  the per-file sum, so the per-file port is never looser than the original, and it refuses an
+  empty or missing measurement. One difference is deliberate: a renamed file keeps its findings,
+  as section 3 asks, where Vocs Code's script checks the new path against zero. On Vocs Code
+  `7615741`, Vocs Code's own per-file comparison and `vstack ratchet` against the ported baseline
+  agree: 547 files measured, 0 failures, all 242 findings unchanged. Vocs Code can keep its own
+  script until it switches to `vstack ratchet adapt` and `vstack ratchet` in its CI.
+- **`vstack controls prove`** reads the control from `--revision`, which the controller chooses
+  from the protected branch just as it chooses `--base`. When the base already holds the
+  control, its enforcement must be unchanged there.
+- **`vstack eval` only ingests.** It blocks a run in any of these cases:
+  - its profiles differ in more than the variable under test;
+  - it is graded by the system under test;
+  - it made live calls but declares no route, approval or budget;
+  - it skipped a planned task, ran an unplanned one, or has a missing or duplicate trial;
+  - its grader or suite does not match a trusted `--grader-digest` or `--suite-digest`.
+
+  The pass rate is computed over attempted trials. Without pins, the grader, suite and live
+  approval are reported as `declared`: ingest checks that they are there, not that they are
+  genuine. Runs are never pooled, and `promotion` is always `none`.
+
+Not built here, and left for later slices: binding `vstack replay` to a check-enforced control's
+version, and ingesting a real CE3 record (DI4).

@@ -33,10 +33,10 @@ Improvement commands are read-only, advisory unless stated, and call no model:
   vstack recommend --workspace PATH [--revision REV] [--observations FILE]... [--min-occurrences N]
   vstack controls list --workspace PATH [--revision REV]
   vstack controls diff --workspace PATH --base SHA --candidate SHA
-  vstack controls prove --workspace PATH --base SHA --control ID --positive FILE --negative FILE
-  vstack ratchet --workspace PATH --base SHA --candidate SHA --ratchet ID --findings FILE [--findings-sha256 HASH]
+  vstack controls prove --workspace PATH --base SHA [--revision SHA] --control ID --positive FILE --negative FILE
+  vstack ratchet --workspace PATH --base SHA --candidate SHA --ratchet ID --findings FILE [--findings-sha256 HASH] [--evaluated-at DATE]
   vstack ratchet adapt --adapter static-budget --budget FILE --scanner-version VER [--measured FILE --revision SHA] [--id ID]
-  vstack eval --run FILE [--run FILE]...
+  vstack eval --run FILE [--run FILE]... [--grader-digest REF] [--suite-digest REF]
   Ratchet and controls prove exit 0 PASS, 1 FAIL, 2 BLOCKED, 6 PASS_WITH_EXCEPTIONS; controls diff exits 4 on an untrusted change.
 Policy defaults to .vstack/policy.json from the base commit. With no explicit policy source,
 plan, verify and gate use the advisory starter only if the base tree has no root entry named .vstack (case-insensitive).

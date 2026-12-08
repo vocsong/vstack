@@ -42,6 +42,16 @@ export function readJSONInput(file, { cwd } = {}) {
   return { record: parseJSON(bytes), bytes, sha256: sha256(bytes), where: resolve(file) };
 }
 
+/** Read every named JSON file, collecting a reason for each one that cannot be read instead of stopping at the first. */
+export function readJSONInputs(files, options) {
+  const inputs = [], reasons = [];
+  for (const file of files) {
+    try { inputs.push(readJSONInput(file, options)); }
+    catch (error) { reasons.push({ code: 'INVALID_INPUT', detail: `${file}: ${error.message}` }); }
+  }
+  return { inputs, reasons };
+}
+
 export function invalidInput(kind, error) {
   return { value: { schemaVersion: 1, kind, vstack: version, reasons: [{ code: 'INVALID_INPUT', detail: error instanceof Error ? error.message : String(error) }] }, exitCode: 2 };
 }

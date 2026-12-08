@@ -37,12 +37,14 @@
       "required": [
         "base",
         "candidate",
-        "evaluatedAt"
+        "evaluatedAt",
+        "clock"
       ],
       "properties": {
         "base": {},
         "candidate": {},
-        "evaluatedAt": {}
+        "evaluatedAt": {},
+        "clock": {}
       }
     },
     "baseline": {},

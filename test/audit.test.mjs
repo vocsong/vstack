@@ -85,6 +85,8 @@ test('VS-T02: audit is reproducible, read-only, reads only the commit and never 
   for (const name of ['test', 'lint', 'postinstall', 'hook', 'make']) assert.equal(existsSync(join(r.cwd, `SENTINEL-${name}`)), false, `${name} ran`);
   assert.equal(r.git('status', '--porcelain'), '', 'audit wrote nothing');
   assert.deepEqual(a.json.scripts.map(s => [s.name, s.executed]), [['lint', false], ['postinstall', false], ['test', false]]);
+  assert.ok(!a.out.includes('SENTINEL'), 'script bodies are hashed, never copied into the report');
+  assert.match(a.json.scripts[0].commandSha256, /^[0-9a-f]{64}$/);
   assert.deepEqual(a.json.hooks, [{ kind: 'husky', path: '.husky/pre-commit' }]);
   const areas = a.json.unknowns.map(u => u.area);
   for (const area of ['test-coverage', 'build-file:Makefile', 'layer:runtime-verification', 'layer:formal-methods']) assert.ok(areas.includes(area), area);
@@ -100,6 +102,14 @@ test('VS-T02: audit is reproducible, read-only, reads only the commit and never 
   assert.notEqual(old.json.tree, a.json.tree);
   assert.equal(r.cli('audit', '--workspace', r.cwd, '--revision', 'HEAD..main').code, 2);
   assert.equal(r.cli('audit').code, 2);
+  // A subdirectory workspace audits the whole repository, not the directory.
+  assert.equal(r.cli('audit', '--workspace', join(r.cwd, 'src'), '--revision', second).out, a.out);
+  // A partial clone could fetch missing objects from its remote, so it is refused.
+  r.git('config', 'core.repositoryformatversion', '1');
+  r.git('config', 'extensions.partialClone', 'origin');
+  const partial = r.cli('audit', '--workspace', r.cwd);
+  assert.equal(partial.code, 2);
+  assert.match(partial.json.reasons[0].detail, /partial clone/);
 });
 
 test('audit reports policy, controls and maturity without claiming enforcement', t => {
@@ -122,7 +132,8 @@ test('audit reports policy, controls and maturity without claiming enforcement',
   const audit = r.cli('audit', '--workspace', r.cwd).json;
   assert.equal(audit.policy.valid, true);
   assert.deepEqual(audit.policy.protected, ['.vstack/**']);
-  assert.equal(audit.maturity.level, 'VM2');
+  assert.deepEqual([audit.maturity.level, audit.maturity.declared], ['VM1', 'VM2'], 'declarations alone never demonstrate VM2');
+  assert.deepEqual(audit.maturity.domains, []);
   assert.deepEqual(validateShape(audit, auditSchema, 'audit', { legacyVersion: false }), []);
   assert.equal(audit.maturity.enforcementVerified, false);
   assert.equal(audit.layers.find(l => l.id === 'codebase-shape').status, 'present');
@@ -135,7 +146,7 @@ test('audit reports policy, controls and maturity without claiming enforcement',
   const broken = r.cli('audit', '--workspace', r.cwd).json;
   assert.equal(broken.policy.valid, false);
   assert.equal(broken.policy.errors[0].code, 'INVALID_POLICY');
-  assert.equal(broken.maturity.level, 'VM1');
+  assert.deepEqual([broken.maturity.level, broken.maturity.declared], ['VM1', 'VM1']);
 });
 
 test('recommend ranks deterministic gap fixes check before test before text', t => {
@@ -147,6 +158,11 @@ test('recommend ranks deterministic gap fixes check before test before text', t 
   assert.equal(gaps.json.advisory, true);
   assert.equal(gaps.json.source, 'deterministic');
   assert.deepEqual(gaps.json.recommendations.map(x => x.id), ['R-ADD-STATIC', 'R-ONBOARD', 'R-ADD-TESTS', 'R-INSTRUCTIONS']);
+  assert.match(gaps.json.recommendations[1].rationale, /advisory starter/);
+  bare.write({ '.vstack/standards.md': '# x\n' });
+  bare.commit();
+  assert.match(bare.cli('recommend', '--workspace', bare.cwd).json.recommendations.find(x => x.id === 'R-ONBOARD').rationale, /INVALID_POLICY/,
+    'a .vstack entry without a policy blocks rather than falling back');
   for (const rec of gaps.json.recommendations) {
     for (const field of ['rationale', 'affectedPaths', 'effort', 'expectedBenefit', 'verificationPlan']) assert.ok(rec[field] !== undefined, `${rec.id}.${field}`);
   }
@@ -222,6 +238,11 @@ test('VS-T03: a repeated failure becomes one scoped proposal with a negative fix
   assert.equal(pending.code, 0, pending.out);
   assert.deepEqual(pending.json.pendingReview.map(p => p.reasons), [[]]);
   assert.equal(r.cli('controls', 'approve', '--workspace', r.cwd).code, 2, 'there is no approve command');
+  // Nor any way to hand controls a self-issued attestation.
+  const attestation = r.file('attestation.json', { version: 2, keyId: 'self', signature: 'x', payload: { type: 'approval' } });
+  const attested = r.cli('controls', 'diff', '--workspace', r.cwd, '--base', base, '--candidate', approved, '--attestations', attestation);
+  assert.equal(attested.code, 2);
+  assert.match(attested.json.reasons[0].detail, /Unknown option '--attestations'/);
 
   // Once the record exists, further observations link to it instead of spawning a rival.
   const linked = r.cli('recommend', '--workspace', r.cwd, '--observations', observations).json;

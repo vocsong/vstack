@@ -5,82 +5,218 @@
   "description": "The shared evaluation record (amendment A08), owned by vstack. One run of a versioned suite comparing pinned profiles that differ only in the named variable under test. Vocs Code's context benchmark runner writes it with variable.kind context-profile; vstack skill, rule and control evaluations use the other kinds. Unmeasured usage is omitted, never estimated.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schemaVersion", "id", "producer", "suite", "variable", "grader", "environment", "live", "plan", "profiles", "trials"],
+  "required": [
+    "schemaVersion",
+    "id",
+    "producer",
+    "suite",
+    "variable",
+    "grader",
+    "environment",
+    "live",
+    "plan",
+    "profiles",
+    "trials"
+  ],
   "properties": {
-    "schemaVersion": { "const": 1 },
-    "id": { "$ref": "#/$defs/name" },
+    "schemaVersion": {
+      "const": 1
+    },
+    "id": {
+      "$ref": "#/$defs/name"
+    },
     "producer": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "version"],
-      "properties": { "name": { "$ref": "#/$defs/name" }, "version": { "$ref": "#/$defs/label" } }
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name"
+        },
+        "version": {
+          "$ref": "#/$defs/label"
+        }
+      }
     },
     "suite": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "version", "digest", "heldOut"],
+      "required": [
+        "id",
+        "version",
+        "digest",
+        "heldOut"
+      ],
       "properties": {
-        "id": { "$ref": "#/$defs/name" },
-        "version": { "$ref": "#/$defs/label" },
-        "digest": { "$ref": "#/$defs/digestRef" },
-        "heldOut": { "type": "boolean" }
+        "id": {
+          "$ref": "#/$defs/name"
+        },
+        "version": {
+          "$ref": "#/$defs/label"
+        },
+        "digest": {
+          "$ref": "#/$defs/digestRef"
+        },
+        "heldOut": {
+          "type": "boolean"
+        }
       }
     },
     "variable": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "name"],
+      "required": [
+        "kind",
+        "name"
+      ],
       "properties": {
-        "kind": { "enum": ["context-profile", "skill", "rule", "control", "model", "harness"] },
-        "name": { "$ref": "#/$defs/label" }
+        "kind": {
+          "enum": [
+            "context-profile",
+            "skill",
+            "rule",
+            "control",
+            "model",
+            "harness"
+          ]
+        },
+        "name": {
+          "$ref": "#/$defs/label"
+        }
       }
     },
     "grader": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "version", "digest", "kind", "independent"],
+      "required": [
+        "id",
+        "version",
+        "digest",
+        "kind",
+        "independent"
+      ],
       "properties": {
-        "id": { "$ref": "#/$defs/name" },
-        "version": { "$ref": "#/$defs/label" },
-        "digest": { "$ref": "#/$defs/digestRef" },
-        "kind": { "enum": ["deterministic", "model", "human"] },
-        "independent": { "type": "boolean" }
+        "id": {
+          "$ref": "#/$defs/name"
+        },
+        "version": {
+          "$ref": "#/$defs/label"
+        },
+        "digest": {
+          "$ref": "#/$defs/digestRef"
+        },
+        "kind": {
+          "enum": [
+            "deterministic",
+            "model",
+            "human"
+          ]
+        },
+        "independent": {
+          "type": "boolean"
+        }
       }
     },
     "environment": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["isolation", "snapshot", "fixturesDigest"],
+      "required": [
+        "isolation",
+        "snapshot",
+        "fixturesDigest"
+      ],
       "properties": {
-        "isolation": { "enum": ["native", "container", "microvm", "cleanroom"] },
-        "snapshot": { "type": "string", "pattern": "^[0-9a-f]{40}(?:[0-9a-f]{24})?$" },
-        "fixturesDigest": { "$ref": "#/$defs/digestRef" }
+        "isolation": {
+          "enum": [
+            "native",
+            "container",
+            "microvm",
+            "cleanroom"
+          ]
+        },
+        "snapshot": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}(?:[0-9a-f]{24})?$"
+        },
+        "fixturesDigest": {
+          "$ref": "#/$defs/digestRef"
+        }
       }
     },
     "live": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["calls"],
+      "required": [
+        "calls"
+      ],
       "properties": {
-        "calls": { "type": "boolean" },
-        "route": { "$ref": "#/$defs/label" },
-        "approvalRef": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "calls": {
+          "type": "boolean"
+        },
+        "route": {
+          "$ref": "#/$defs/label"
+        },
+        "approvalRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
         "budget": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["limit", "unit"],
-          "properties": { "limit": { "type": "number", "minimum": 0 }, "unit": { "enum": ["usd", "tokens", "calls"] } }
+          "required": [
+            "limit",
+            "unit"
+          ],
+          "properties": {
+            "limit": {
+              "type": "number",
+              "minimum": 0
+            },
+            "unit": {
+              "enum": [
+                "usd",
+                "tokens",
+                "calls"
+              ]
+            }
+          }
         }
       }
     },
     "plan": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["trialsPerTask", "tasks"],
+      "required": [
+        "trialsPerTask",
+        "tasks",
+        "successThreshold"
+      ],
       "properties": {
-        "trialsPerTask": { "type": "integer", "minimum": 1, "maximum": 1000 },
-        "tasks": { "type": "integer", "minimum": 1, "maximum": 100000 },
-        "successThreshold": { "type": "number", "minimum": 0, "maximum": 1 }
+        "trialsPerTask": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "tasks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100000,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/name"
+          },
+          "description": "The task IDs fixed before the run; every profile must run exactly these."
+        },
+        "successThreshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Pass rate over attempted trials that the candidate must reach, fixed before the run."
+        }
       }
     },
     "profiles": {
@@ -90,25 +226,67 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "role", "pins"],
+        "required": [
+          "id",
+          "role",
+          "pins"
+        ],
         "properties": {
-          "id": { "$ref": "#/$defs/name" },
-          "role": { "enum": ["baseline", "candidate"] },
+          "id": {
+            "$ref": "#/$defs/name"
+          },
+          "role": {
+            "enum": [
+              "baseline",
+              "candidate"
+            ]
+          },
           "pins": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["harness", "adapterVersion", "modelRoute", "reasoning", "contextProfile", "tools", "permissionProfile", "skillRevision", "ruleRevision", "controlRevision"],
+            "required": [
+              "harness",
+              "adapterVersion",
+              "modelRoute",
+              "reasoning",
+              "contextProfile",
+              "tools",
+              "permissionProfile",
+              "skillRevision",
+              "ruleRevision",
+              "controlRevision"
+            ],
             "properties": {
-              "harness": { "$ref": "#/$defs/label" },
-              "adapterVersion": { "$ref": "#/$defs/label" },
-              "modelRoute": { "$ref": "#/$defs/label" },
-              "reasoning": { "$ref": "#/$defs/label" },
-              "contextProfile": { "$ref": "#/$defs/label" },
-              "tools": { "$ref": "#/$defs/label" },
-              "permissionProfile": { "$ref": "#/$defs/label" },
-              "skillRevision": { "$ref": "#/$defs/label" },
-              "ruleRevision": { "$ref": "#/$defs/label" },
-              "controlRevision": { "$ref": "#/$defs/label" }
+              "harness": {
+                "$ref": "#/$defs/label"
+              },
+              "adapterVersion": {
+                "$ref": "#/$defs/label"
+              },
+              "modelRoute": {
+                "$ref": "#/$defs/label"
+              },
+              "reasoning": {
+                "$ref": "#/$defs/label"
+              },
+              "contextProfile": {
+                "$ref": "#/$defs/label"
+              },
+              "tools": {
+                "$ref": "#/$defs/label"
+              },
+              "permissionProfile": {
+                "$ref": "#/$defs/label"
+              },
+              "skillRevision": {
+                "$ref": "#/$defs/label"
+              },
+              "ruleRevision": {
+                "$ref": "#/$defs/label"
+              },
+              "controlRevision": {
+                "$ref": "#/$defs/label"
+              }
             }
           }
         }
@@ -121,36 +299,92 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["task", "profile", "trial", "status"],
+        "required": [
+          "task",
+          "profile",
+          "trial",
+          "status"
+        ],
         "properties": {
-          "task": { "$ref": "#/$defs/name" },
-          "profile": { "$ref": "#/$defs/name" },
-          "trial": { "type": "integer", "minimum": 1, "maximum": 1000 },
-          "status": { "enum": ["passed", "failed", "blocked", "unsupported"] },
-          "category": { "$ref": "#/$defs/name" },
-          "score": { "type": "number", "minimum": 0, "maximum": 1 },
+          "task": {
+            "$ref": "#/$defs/name"
+          },
+          "profile": {
+            "$ref": "#/$defs/name"
+          },
+          "trial": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "failed",
+              "blocked",
+              "unsupported"
+            ]
+          },
+          "category": {
+            "$ref": "#/$defs/name"
+          },
+          "score": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
           "usage": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "inputTokens": { "$ref": "#/$defs/count" },
-              "outputTokens": { "$ref": "#/$defs/count" },
-              "cachedTokens": { "$ref": "#/$defs/count" },
-              "modelCalls": { "$ref": "#/$defs/count" },
-              "toolCalls": { "$ref": "#/$defs/count" },
-              "interventions": { "$ref": "#/$defs/count" },
-              "elapsedMs": { "$ref": "#/$defs/count" }
+              "inputTokens": {
+                "$ref": "#/$defs/count"
+              },
+              "outputTokens": {
+                "$ref": "#/$defs/count"
+              },
+              "cachedTokens": {
+                "$ref": "#/$defs/count"
+              },
+              "modelCalls": {
+                "$ref": "#/$defs/count"
+              },
+              "toolCalls": {
+                "$ref": "#/$defs/count"
+              },
+              "interventions": {
+                "$ref": "#/$defs/count"
+              },
+              "elapsedMs": {
+                "$ref": "#/$defs/count"
+              }
             }
           },
-          "measurementRef": { "$ref": "#/$defs/digestRef" }
+          "measurementRef": {
+            "$ref": "#/$defs/digestRef"
+          }
         }
       }
     }
   },
   "$defs": {
-    "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,119}$" },
-    "label": { "type": "string", "minLength": 1, "maxLength": 200 },
-    "digestRef": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
-    "count": { "type": "integer", "minimum": 0, "maximum": 1000000000000 }
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,119}$"
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "digestRef": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000000000
+    }
   }
 }

@@ -22,19 +22,22 @@ function usageSummary(trials) {
 function profileSummary(profile, trials, threshold) {
   const counts = Object.fromEntries(statuses.map(s => [s, trials.filter(t => t.status === s).length]));
   const graded = counts.passed + counts.failed;
-  const passRate = graded ? counts.passed / graded : null;
+  // Correct completed tasks over attempted ones (spec section 5): a blocked or unsupported trial
+  // counts against the rate, so dropping hard cases cannot lift it.
+  const passRate = trials.length ? counts.passed / trials.length : null;
+  const gradedPassRate = graded ? counts.passed / graded : null;
   const categories = [...new Set(trials.filter(t => t.status !== 'passed' && t.category).map(t => t.category))].sort()
     .map(category => ({ category, trials: trials.filter(t => t.category === category && t.status !== 'passed').length }));
   return {
-    id: profile.id, role: profile.role, attempted: trials.length, ...counts, graded, passRate,
-    ...(threshold !== undefined ? { meetsThreshold: passRate === null ? null : passRate >= threshold } : {}),
+    id: profile.id, role: profile.role, attempted: trials.length, ...counts, graded, passRate, gradedPassRate,
+    meetsThreshold: passRate === null ? null : passRate >= threshold,
     failureCategories: categories,
     usage: usageSummary(trials),
   };
 }
 
 /** Validate one run and check that it is a fair, pinned, independently graded comparison. */
-export function ingestRun(run, where = 'run') {
+export function ingestRun(run, where = 'run', pins = {}) {
   const reasons = [];
   const block = (code, detail) => reasons.push({ code, detail: `${where}: ${detail}` });
   const shape = validateShape(run, schema, 'eval-run', { legacyVersion: false });
@@ -58,6 +61,12 @@ export function ingestRun(run, where = 'run') {
     if (!differing.includes(allowed)) block('NO_VARIABLE_CHANGE', `profiles have the same ${allowed}`);
   }
   if (!run.grader.independent) block('GRADER_NOT_INDEPENDENT', 'correctness must be graded independently of the agent under test');
+  // The record declares its own grader and suite. Only a pin from the trusted caller makes them
+  // facts, so a record that swaps in another grader cannot grade itself (VS-T07).
+  if (pins.graderDigest !== undefined && run.grader.digest !== pins.graderDigest) block('UNTRUSTED_GRADER', 'grader digest does not match the trusted pin');
+  if (pins.suiteDigest !== undefined && run.suite.digest !== pins.suiteDigest) block('UNTRUSTED_SUITE', 'suite digest does not match the trusted pin');
+  const trust = { grader: pins.graderDigest === undefined ? 'declared' : 'pinned', suite: pins.suiteDigest === undefined ? 'declared' : 'pinned',
+    liveApproval: run.live.calls ? 'declared' : 'not-needed' };
   if (run.live.calls && (!run.live.route || !run.live.approvalRef || !run.live.budget)) {
     block('UNAUTHORIZED_LIVE_RUN', 'live calls need an explicit route, an approval reference and a budget set before the run');
   }
@@ -72,9 +81,12 @@ export function ingestRun(run, where = 'run') {
     if (trial.trial > run.plan.trialsPerTask) block('INVALID_EVAL_RUN', `trials[${i}]: trial ${trial.trial} exceeds the planned ${run.plan.trialsPerTask}`);
   }
   const tasksOf = id => [...new Set(byProfile.get(id).map(t => t.task))].sort();
+  const planned = [...run.plan.tasks].sort();
   for (const profile of run.profiles) {
     const tasks = tasksOf(profile.id);
-    if (tasks.length !== run.plan.tasks) block('INCOMPLETE_RUN', `${profile.id} covers ${tasks.length} of ${run.plan.tasks} planned tasks`);
+    const missing = planned.filter(t => !tasks.includes(t)), extra = tasks.filter(t => !planned.includes(t));
+    if (missing.length) block('INCOMPLETE_RUN', `${profile.id} did not run planned tasks ${missing.join(', ')}`);
+    if (extra.length) block('UNPLANNED_TASK', `${profile.id} ran tasks outside the plan: ${extra.join(', ')}`);
     for (const task of tasks) {
       const n = byProfile.get(profile.id).filter(t => t.task === task).length;
       if (n !== run.plan.trialsPerTask) block('INCOMPLETE_RUN', `${profile.id} has ${n} of ${run.plan.trialsPerTask} trials for ${task}; record failed or blocked trials, do not drop them`);
@@ -108,6 +120,7 @@ export function ingestRun(run, where = 'run') {
     producer: run.producer,
     live: run.live,
     plan: run.plan,
+    trust,
     profiles: summaries,
     comparison,
     reasons,
@@ -117,12 +130,13 @@ export function ingestRun(run, where = 'run') {
 /**
  * Ingest one or more runs. Runs are never pooled: each keeps its own variable under test, so a
  * context-profile effect and a skill effect cannot be counted together, and nothing is promoted.
+ * `pins` holds trusted `graderDigest` and `suiteDigest` values from the caller, when it has them.
  */
-export function ingestRuns(inputs) {
+export function ingestRuns(inputs, pins = {}) {
   const reasons = [];
   const ids = new Set();
   const runs = inputs.map(({ record, where, sha256 }) => {
-    const result = ingestRun(record, where);
+    const result = ingestRun(record, where, pins);
     if (result.id !== null && ids.has(result.id)) {
       result.reasons.push({ code: 'DUPLICATE_RUN', detail: `${where}: run ${result.id} was already ingested; it is counted once` });
       result.outcome = 'BLOCKED';

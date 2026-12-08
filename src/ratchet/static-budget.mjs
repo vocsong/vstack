@@ -9,13 +9,20 @@ import { sha256 } from '../policy.mjs';
  * `fileCeilings` is one finding with that file as its path. A file or metric absent from
  * `fileCeilings` has an implicit ceiling of 0 there, so any count appears as a new finding —
  * the same per-file rule `comparePerFile` enforces. The global `ceilings` are not separate
- * findings: they are only reachable by raising some per-file count, which already fails.
+ * findings. A budget whose global ceiling is below the sum of its per-file ceilings is refused,
+ * because a per-file port of it would be looser than the original. Otherwise any rise in a
+ * total already raises some per-file count, which fails.
+ *
+ * One difference is deliberate (spec section 3): when Git pairs a rename, the findings move with
+ * the file. Vocs Code's script instead checks the new path against an implicit zero until
+ * `--update` is run.
  */
 export const scannerName = 'vocs-code/static-budget';
 const rulePrefix = 'static-budget.';
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function metricsOf(budget) {
-  if (!budget || typeof budget.ceilings !== 'object' || Array.isArray(budget.ceilings) || !Array.isArray(budget.scope)) {
+  if (!isRecord(budget) || !isRecord(budget.ceilings) || !Array.isArray(budget.scope)) {
     throw new Error('static budget must have scope and ceilings');
   }
   return Object.keys(budget.ceilings);
@@ -32,7 +39,7 @@ function findingsOf(metrics, perFile) {
   const findings = [];
   for (const file of Object.keys(perFile ?? {}).sort()) {
     const counts = perFile[file];
-    if (!counts || typeof counts !== 'object') throw new Error(`counts for ${file} must be an object`);
+    if (!isRecord(counts)) throw new Error(`counts for ${file} must be an object`);
     for (const metric of metrics) {
       const count = counts[metric] ?? 0;
       if (!Number.isSafeInteger(count) || count < 0) throw new Error(`${file}.${metric} must be a non-negative integer`);
@@ -47,7 +54,14 @@ function findingsOf(metrics, perFile) {
 export function baselineFromBudget(budget, { scannerVersion, id = 'static-budget', version = 1 } = {}) {
   if (!scannerVersion) throw new Error('scanner version is required');
   const metrics = metricsOf(budget);
-  if (!budget.fileCeilings || typeof budget.fileCeilings !== 'object') throw new Error('static budget has no fileCeilings to port');
+  if (!isRecord(budget.fileCeilings)) throw new Error('static budget has no fileCeilings to port');
+  const findings = findingsOf(metrics, budget.fileCeilings);
+  for (const metric of metrics) {
+    const sum = findings.filter(f => f.rule === `${rulePrefix}${metric}`).reduce((n, f) => n + f.count, 0);
+    if (!Number.isSafeInteger(budget.ceilings[metric]) || sum > budget.ceilings[metric]) {
+      throw new Error(`global ceiling for ${metric} (${budget.ceilings[metric]}) is below its per-file sum (${sum}); lower the file ceilings first`);
+    }
+  }
   return {
     schemaVersion: 1,
     id,
@@ -58,7 +72,7 @@ export function baselineFromBudget(budget, { scannerVersion, id = 'static-budget
     rules: rulesOf(metrics).map(rule => ({ ...rule, ratchetable: true })),
     protectedInputs: ['scripts/static-budget.mjs', 'scripts/static-budget.json'],
     exceptions: [],
-    findings: findingsOf(metrics, budget.fileCeilings),
+    findings,
   };
 }
 
@@ -67,7 +81,9 @@ export function findingsFromMeasurement(budget, measured, { revision, scannerVer
   if (!scannerVersion) throw new Error('scanner version is required');
   if (!revision) throw new Error('revision is required');
   const metrics = metricsOf(budget);
-  if (!measured || typeof measured.perFile !== 'object') throw new Error('measurement must have perFile counts');
+  // A missing or empty measurement is missing evidence, never "no findings".
+  if (!isRecord(measured) || !isRecord(measured.perFile)) throw new Error('measurement must have perFile counts');
+  if (!Object.keys(measured.perFile).length) throw new Error('measurement covers no files; a scanner that saw nothing proves nothing');
   return {
     schemaVersion: 1,
     ratchet: id,

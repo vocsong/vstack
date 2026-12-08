@@ -1,6 +1,7 @@
 import { exitCodes } from '../exit.mjs';
-import { assertCommit, git, workspaceRoot } from '../git.mjs';
-import { openTree } from '../audit/tree.mjs';
+import { canonicalJSON } from '../attest.mjs';
+import { assertCommit, git } from '../git.mjs';
+import { openTree, repoRoot } from '../audit/tree.mjs';
 import { diffControls, readControls } from '../controls/registry.mjs';
 import { compareRatchet } from '../ratchet/compare.mjs';
 import { version } from '../verify.mjs';
@@ -36,9 +37,12 @@ function isAncestor(cwd, older, newer) {
 /**
  * Prove a ratchet control: the positive fixture must pass and the negative must fail, each a
  * findings file bound to its exact revision and compared with the approved baseline at --base.
- * The control is read from the trusted --revision (default: the base), which must contain the
- * base. Where that control records fixture digests the files must match them; where it does not
- * yet (a proposal), the proof reports the digests to record through protected review.
+ * The control is read from --revision (default: the base), which must contain the base. Like
+ * --base, the controller picks it from the protected branch, never from the agent. As a backstop,
+ * when the base already holds the control, its enforcement (adapter and ratchet) must be
+ * unchanged at --revision, so a descendant cannot retarget the proof. Where the control records
+ * fixture digests the files must match them; where it does not yet (a proposal), the proof
+ * reports the digests to record through protected review.
  */
 function prove(cwd, v) {
   assertCommit(v.base);
@@ -61,13 +65,20 @@ function prove(cwd, v) {
   const { record } = found;
   value.control = { id: record.id, version: record.version, state: record.state, sha256: found.sha256, path: found.path };
   if (record.enforcement.adapter !== 'ratchet') {
-    reasons.push({ code: 'UNSUPPORTED_ADAPTER', detail: `${record.enforcement.adapter} controls are proved with vstack replay against their check` });
+    reasons.push({ code: 'UNSUPPORTED_ADAPTER', detail: `${record.enforcement.adapter} controls are proved with vstack replay against their check; binding that replay to the control record is not built yet` });
+    return { value, exitCode: exitCodes.BLOCKED };
+  }
+  const atBase = controlRevision === v.base ? found : readControls(openTree(cwd, v.base)).controls.find(c => c.record.id === v.control);
+  if (atBase && canonicalJSON(atBase.record.enforcement) !== canonicalJSON(record.enforcement)) {
+    reasons.push({ code: 'CONTROL_CHANGED_SINCE_BASE', detail: `${v.control} is enforced differently at ${controlRevision} than at the base; prove it against a base that holds that enforcement` });
     return { value, exitCode: exitCodes.BLOCKED };
   }
   const recordedRefs = ['positive', 'negative'].map(side => record.evidence[`${side}FixtureRef`]);
   value.fixturesRecorded = recordedRefs.every(Boolean);
   for (const [i, side] of ['positive', 'negative'].entries()) {
-    const input = readJSONInput(v[side], { cwd });
+    let input;
+    try { input = readJSONInput(v[side], { cwd }); }
+    catch (error) { reasons.push({ code: 'INVALID_INPUT', detail: `--${side}: ${error.message}` }); continue; }
     const recorded = recordedRefs[i];
     const entry = { file: input.where, ref: `sha256:${input.sha256}`, revision: input.record?.revision ?? null, outcome: null };
     value[side] = entry;
@@ -97,7 +108,7 @@ export default async function run(raw) {
     const unused = Object.keys(v).filter(name => !allowed[sub].includes(name));
     if (unused.length) throw new Error(`controls ${sub} does not accept ${unused.map(n => `--${n}`).join(', ')}`);
     requireOptions(v, allowed[sub].filter(name => name !== 'revision'));
-    const cwd = workspaceRoot(v.workspace);
+    const cwd = repoRoot(v.workspace);
     return { list, diff, prove }[sub](cwd, v);
   } catch (error) { return invalidInput('controls', error); }
 }

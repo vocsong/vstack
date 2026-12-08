@@ -59,12 +59,15 @@ const sortStrings = values => [...new Set(values)].sort();
 function packageScripts(view) {
   const { value } = view.json('package.json');
   const scripts = value && typeof value.scripts === 'object' && !Array.isArray(value.scripts) ? value.scripts : {};
+  // The command body is hashed, not copied: scripts can embed credentials, and a report must not carry them.
   return Object.keys(scripts).sort().filter(name => typeof scripts[name] === 'string')
-    .map(name => ({ source: 'package.json', name, command: scripts[name], executed: false }));
+    .map(name => ({ source: 'package.json', name, commandSha256: sha256(scripts[name]), executed: false }));
 }
 
 function auditPolicy(view) {
-  if (!view.has(repoPolicyPath)) return { path: repoPolicyPath, present: false, valid: false, sha256: null, errors: [], protected: [], checks: [], rules: [] };
+  // Same test as policy selection: a root entry named .vstack in any case means project policy is expected.
+  const vstackEntry = view.files.some(f => f.split('/')[0].toLowerCase() === '.vstack');
+  if (!view.has(repoPolicyPath)) return { path: repoPolicyPath, present: false, vstackEntry, valid: false, sha256: null, errors: [], protected: [], checks: [], rules: [] };
   const bytes = view.read(repoPolicyPath);
   const { value, error } = view.json(repoPolicyPath);
   const errors = error ? [{ code: 'INVALID_POLICY', detail: error }] : validatePolicy(value);
@@ -72,6 +75,7 @@ function auditPolicy(view) {
   return {
     path: repoPolicyPath,
     present: true,
+    vstackEntry,
     valid: errors.length === 0,
     sha256: bytes ? sha256(bytes) : null,
     errors,
@@ -128,27 +132,32 @@ function layers({ view, policy, scripts, tests, controls, baselines, evals }) {
 }
 
 /**
- * Advisory VM0 to VM5 assessment (spec section 6, amendment A06). A static audit sees declarations,
- * not enforcement, so it never claims above VM2 and says so.
+ * Advisory VM0 to VM5 assessment (spec section 6, amendment A06). Maturity claims need evidence
+ * of enforcement, and a static audit sees only declarations. So `level` stops at VM1 (written
+ * conventions are themselves the VM1 evidence) and `declared` says what the declarations would
+ * support once enforcement is shown. `domains` lists the policy's risk domains, because maturity
+ * is judged per domain and risk, not as one ranking.
  */
 function maturity({ instructions, overlay: o, policy, byLayer }) {
   const evidence = [];
-  let level = 'VM0';
+  let declared = 'VM0';
   if (instructions.length || o.files.length) {
-    level = 'VM1';
+    declared = 'VM1';
     evidence.push(...instructions.slice(0, 5), ...o.files.slice(0, 5));
   }
   const checked = byLayer.get('static-analysis').status === 'present' && byLayer.get('testing').status === 'present';
-  if (level === 'VM1' && checked && policy.valid && policy.protected.length) {
-    level = 'VM2';
+  if (declared === 'VM1' && checked && policy.valid && policy.protected.length) {
+    declared = 'VM2';
     evidence.push(policy.path);
   }
   return {
-    level,
+    level: declared === 'VM0' ? 'VM0' : 'VM1',
+    declared,
     advisory: true,
     enforcementVerified: false,
     evidence: sortStrings(evidence),
-    note: 'Declared controls only. VM3 and above need demonstrated enforcement evidence, which a read-only audit cannot observe.',
+    domains: policy.valid ? policy.rules.map(r => ({ id: r.id, risk: r.level, requiredChecks: r.require.length })) : [],
+    note: 'From declarations only. VM2 and above need evidence that the checks are enforced (for example a verified report or a protected gate run), which a read-only audit cannot observe.',
   };
 }
 

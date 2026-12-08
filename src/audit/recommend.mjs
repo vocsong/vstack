@@ -19,7 +19,9 @@ function gaps(audit) {
   const policyPath = audit.policy.path;
   if (!audit.policy.present) {
     add({ id: 'R-ONBOARD', kind: 'check', title: 'Add a machine-checked project policy',
-      rationale: 'No .vstack/policy.json: verification falls back to the advisory starter and nothing is protected.',
+      rationale: audit.policy.vstackEntry ?
+        'A .vstack entry exists without .vstack/policy.json, so plan, verify and gate block with INVALID_POLICY.' :
+        'No .vstack/policy.json: verification falls back to the advisory starter and nothing is protected.',
       affectedPaths: [policyPath], effort: 'small', expectedBenefit: 'Exact-candidate verification with owner-approved checks.',
       verificationPlan: ['vstack onboard --workspace <repo> --questions', 'vstack plan on the onboarding commit exits 0'], basis: ['policy.present'] });
   } else if (!audit.policy.valid) {

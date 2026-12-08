@@ -79,7 +79,7 @@ test('VS-T05: removals pass, a new violation fails despite a falling count, seve
   assert.equal(unchanged.code, 0, unchanged.out);
   assert.deepEqual(validateShape(unchanged.json, reportSchema, 'ratchet-report', { legacyVersion: false }), []);
   assert.equal(unchanged.json.summary.unchanged, 6);
-  assert.deepEqual(unchanged.json.binding, { base, candidate, evaluatedAt: '2026-12-01T00:00:00.000Z' });
+  assert.deepEqual(unchanged.json.binding, { base, candidate, evaluatedAt: '2026-12-01T00:00:00.000Z', clock: 'commit-dates' });
   assert.match(unchanged.json.baseline.sha256, /^[0-9a-f]{64}$/);
 
   const removed = r.ratchet(base, candidate, findings(candidate, legacy.slice(2)));
@@ -170,8 +170,36 @@ test('VS-T06: moves are detected only through renames; scanner, rule or config d
   empty.write({ 'x.txt': '2' });
   const c = empty.commit();
   assert.deepEqual(empty.ratchet(b, c, findings(c, legacy)).json.reasons.map(x => x.code), ['BASELINE_MISSING']);
+  // Missing configuration evidence on both sides is not a match.
+  const { configSha256: _drop, ...noConfig } = findings(candidate, legacy);
+  assert.ok(r.ratchet(base, candidate, noConfig).json.reasons.some(x => x.code === 'INVALID_RATCHET_FINDINGS' && /configSha256: required/.test(x.detail)));
+  const unconfigured = legacyRepo(t, { configSha256: undefined });
+  assert.ok(unconfigured.r.ratchet(unconfigured.base, unconfigured.candidate, noConfig).json.reasons.some(x => x.code === 'INVALID_RATCHET_BASELINE'));
   empty.write({ 'inside.json': JSON.stringify(findings(c, legacy)) });
   assert.equal(empty.cli('ratchet', '--workspace', empty.cwd, '--base', b, '--candidate', c, '--ratchet', 'deps', '--findings', join(empty.cwd, 'inside.json')).code, 2);
+});
+
+test('VS-T07: gitlinks, case aliases, repository diff config and a subdirectory workspace cannot hide a protected change', t => {
+  const { r, base } = legacyRepo(t);
+  // A case alias of a protected input, recorded exactly as typed in the index.
+  const options = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: r.cwd, input: '{"ignore":["**"]}', encoding: 'utf8' }).trim();
+  r.git(['update-index', '--add', '--cacheinfo', `100644,${options},TOOLS/SCAN/options.json`]);
+  r.git(['commit', '-qm', 'case alias']);
+  const alias = r.git(['rev-parse', 'HEAD']);
+  assert.deepEqual(r.ratchet(base, alias, findings(alias, legacy)).json.reasons.map(x => x.code), ['PROTECTED_INPUT_CHANGED']);
+
+  // A scanner pinned as a gitlink, with local config that hides submodule and out-of-directory changes.
+  r.checkout(base);
+  const pin = sha => { r.git(['update-index', '--add', '--cacheinfo', `160000,${sha},tools/scan/engine`]); r.git(['commit', '-qm', `pin ${sha.slice(0, 7)}`]); return r.git(['rev-parse', 'HEAD']); };
+  const pinned = pin('1'.repeat(40));
+  const bumped = pin('2'.repeat(40));
+  r.git(['config', 'diff.ignoreSubmodules', 'all']);
+  r.git(['config', 'diff.relative', 'true']);
+  const hidden = r.cli('ratchet', '--workspace', join(r.cwd, 'src'), '--base', pinned, '--candidate', bumped, '--ratchet', 'deps',
+    '--findings', r.file(findings(bumped, legacy)));
+  assert.equal(hidden.code, 2, hidden.out);
+  assert.deepEqual(hidden.json.reasons.map(x => x.code), ['PROTECTED_INPUT_CHANGED']);
+  assert.match(hidden.json.reasons[0].detail, /tools\/scan\/engine/);
 });
 
 test('non-ratchetable rules always fail; exceptions need an owner, a scope and an unexpired date', t => {
@@ -193,9 +221,30 @@ test('non-ratchetable rules always fail; exceptions need an owner, a scope and a
   assert.ok(exceeded.json.reasons.some(x => x.code === 'EXCEPTION_EXCEEDED'));
   r.write({ 'src/g.js': '' });
   const late = r.commit('after expiry', '2027-01-02T00:00:00Z');
+  const lateFindings = findings(late, [...legacy, edge('src/f.js', 'f->db')]);
   const expired = r.ratchet(base, late, findings(late, [...legacy, edge('src/f.js', 'f->db')]));
   assert.equal(expired.code, 1);
   assert.ok(expired.json.reasons.some(x => x.code === 'EXCEPTION_EXPIRED'));
+  // A trusted caller may fix the clock; a malformed one is refused.
+  const supplied = r.ratchet(base, late, lateFindings, '--evaluated-at', '2026-12-15');
+  assert.equal(supplied.code, 6, supplied.out);
+  assert.deepEqual([supplied.json.binding.clock, supplied.json.binding.evaluatedAt], ['supplied', '2026-12-15T00:00:00.000Z']);
+  assert.equal(r.ratchet(base, late, lateFindings, '--evaluated-at', '2026-02-30').code, 2);
+
+  // A candidate cannot backdate itself under a base committed after the expiry.
+  r.write({ 'src/h.js': '' });
+  const laterBase = r.commit('trusted base after expiry', '2027-01-02T00:00:00Z');
+  r.write({ 'src/i.js': '' });
+  const backdated = r.commit('backdated candidate', '2026-12-30T00:00:00Z');
+  const revived = r.ratchet(laterBase, backdated, findings(backdated, [...legacy, edge('src/f.js', 'f->db')]));
+  assert.equal(revived.code, 1, revived.out);
+  assert.ok(revived.json.reasons.some(x => x.code === 'EXCEPTION_EXPIRED'));
+  assert.equal(revived.json.binding.evaluatedAt, '2027-01-02T00:00:00.000Z');
+
+  const impossible = legacyRepo(t, { exceptions: [{ fingerprint: fp('src/f.js', 'f->db'), owner: 'x', justification: 'y', expires: '2026-99-99' }] });
+  const bad = impossible.r.ratchet(impossible.base, impossible.candidate, findings(impossible.candidate, [...legacy, edge('src/f.js', 'f->db')]));
+  assert.equal(bad.code, 2);
+  assert.ok(bad.json.reasons.some(x => /not a calendar date/.test(x.detail)));
 });
 
 test('VS-T04: a ratchet control is proved when its positive fixture passes and its negative fails at exact revisions', t => {
@@ -236,6 +285,14 @@ test('VS-T04: a ratchet control is proved when its positive fixture passes and i
   const tampered = prove('--revision', validated, '--positive', r.file(findings(good, legacy.slice(2))), '--negative', negative);
   assert.equal(tampered.code, 2);
   assert.ok(tampered.json.reasons.some(x => x.code === 'FIXTURE_DIGEST_MISMATCH'));
+  // A descendant that retargets the control at another ratchet cannot borrow the base's proof.
+  r.checkout(base);
+  r.write({ '.vstack/controls/C-NO-NEW-EDGES.json': { ...control, version: 2, enforcement: { adapter: 'ratchet', ratchetId: 'other' } } });
+  const retargeted = r.commit('retarget');
+  assert.deepEqual(prove('--revision', retargeted, '--positive', positive, '--negative', negative).json.reasons.map(x => x.code), ['CONTROL_CHANGED_SINCE_BASE']);
+  const unreadable = prove('--positive', join(r.cwd, 'nope.json'), '--negative', join(r.cwd, 'nope2.json'));
+  assert.equal(unreadable.code, 2);
+  assert.equal(unreadable.json.reasons.filter(x => x.code === 'INVALID_INPUT').length, 2, 'both fixtures are reported');
   assert.equal(r.cli('controls', 'prove', '--workspace', r.cwd, '--base', base, '--control', 'C-UNKNOWN',
     '--positive', positive, '--negative', negative).json.reasons[0].code, 'CONTROL_MISSING');
   assert.equal(r.cli('controls', 'prove', '--workspace', r.cwd, '--base', validated, '--revision', base, '--control', 'C-NO-NEW-EDGES',
@@ -290,4 +347,14 @@ test('A09: Vocs Code static-budget fileCeilings port to a ratchet baseline that 
   assert.deepEqual(adaptedFindings.json, findingsFromMeasurement(staticBudget, { perFile }, { ...opts, revision: candidate }));
   assert.equal(r.cli('ratchet', 'adapt', '--adapter', 'eslint', '--budget', budgetFile, '--scanner-version', 'x').code, 2);
   assert.equal(r.cli('ratchet', 'adapt', '--adapter', 'static-budget', '--budget', budgetFile, '--scanner-version', 'x', '--revision', candidate).code, 2);
+  // A missing or empty measurement is missing evidence, never zero findings.
+  for (const measured of [{ perFile: null }, { perFile: {} }, { perFile: [] }, {}]) {
+    assert.equal(r.cli('ratchet', 'adapt', '--adapter', 'static-budget', '--budget', budgetFile, '--scanner-version', 'x',
+      '--measured', r.file(measured), '--revision', candidate).code, 2, JSON.stringify(measured));
+  }
+  // A global ceiling tighter than the per-file sum cannot be ported per file without loosening it.
+  const nonNullSum = Object.values(staticBudget.fileCeilings).reduce((n, c) => n + (c.nonNull ?? 0), 0);
+  assert.ok(nonNullSum <= staticBudget.ceilings.nonNull, 'the real budget is consistent');
+  const tight = { ...staticBudget, ceilings: { ...staticBudget.ceilings, nonNull: nonNullSum - 1 } };
+  assert.throws(() => baselineFromBudget(tight, opts), /global ceiling for nonNull/);
 });
