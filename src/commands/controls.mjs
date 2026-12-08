@@ -169,8 +169,10 @@ function proveReplay(cwd, v, record, recordedRefs, value) {
   // Replay confirms one named test. A control is enforced by the whole check, so its positive
   // side must pass outright and its negative side must fail.
   value.replay.checkStatus = { baseline: replay.baseline?.status ?? null, candidate: replay.candidate?.status ?? null };
-  const notes = (replay.reasons ?? []).map(r => r?.code).filter(Boolean);
-  const proven = replay.result === 'CONFIRMED' && replay.baseline?.status === 'FAIL' && replay.candidate?.status === 'PASS' && !notes.length;
+  // Replay always emits a reasons list; anything in it, or anything that is not a list, means the proof is not clean.
+  const clean = Array.isArray(replay.reasons) && replay.reasons.length === 0;
+  const notes = Array.isArray(replay.reasons) ? replay.reasons.map(r => r?.code ?? 'UNNAMED_REASON') : ['MALFORMED_REASONS'];
+  const proven = replay.result === 'CONFIRMED' && replay.baseline?.status === 'FAIL' && replay.candidate?.status === 'PASS' && clean;
   if (!proven) {
     reasons.push({ code: 'CONTROL_NOT_PROVEN', detail: `replay ${replay.result}, base check ${replay.baseline?.status}, candidate check ${replay.candidate?.status}` +
       `${notes.length ? ` (${notes.join(', ')})` : ''}; need CONFIRMED with the base check failing and the candidate check passing` });

@@ -375,6 +375,12 @@ test('VS-T04: a check control is proved by a confirmed replay bound to the base,
   const checkFailed = prove(edited(x => ({ ...x, candidate: { ...x.candidate, status: 'FAIL' }, reasons: [{ code: 'CANDIDATE_NOT_PASSING', detail: 'other test failed' }] })));
   assert.equal(checkFailed.code, 1, checkFailed.out);
   assert.match(checkFailed.json.reasons.at(-1).detail, /candidate check FAIL/);
+  // Any replay reason, even one without a code, or a reasons field that is not a list, spoils the proof.
+  for (const reasons of [[{ detail: 'check evidence incomplete' }], 'none', null]) {
+    const spoiled = prove(edited(x => ({ ...x, reasons })));
+    assert.equal(spoiled.code, 1, `${JSON.stringify(reasons)}: ${spoiled.out}`);
+    assert.equal(spoiled.json.result, 'NOT_PROVEN');
+  }
   for (const [mutate, why] of [
     [x => ({ ...x, binding: { ...x.binding, base: candidate } }), 'another base'],
     [x => ({ ...x, binding: { ...x.binding, policySha256: 'f'.repeat(64) } }), 'another policy'],
