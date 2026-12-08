@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { ingestRun, ingestRuns } from '../src/eval/ingest.mjs';
+import { ingestRun, ingestRuns, tasksDigest } from '../src/eval/ingest.mjs';
 
 const cliPath = fileURLToPath(new URL('../cli/vstack.mjs', import.meta.url));
 const ref = c => `sha256:${c.repeat(64)}`;
@@ -57,7 +57,7 @@ test('VS-T08: a pinned, repeated, independently graded comparison is ingested wi
   assert.deepEqual(base.usage.outputTokens, { measured: 0, unavailable: 6 });
   assert.equal(result.comparison.pin, 'skillRevision');
   assert.ok(Math.abs(result.comparison.passRateDelta - 1 / 6) < 1e-9);
-  assert.deepEqual(result.trust, { grader: 'declared', suite: 'declared', liveApproval: 'not-needed' });
+  assert.deepEqual(result.trust, { grader: 'declared', suite: 'declared', tasks: 'declared', liveApproval: 'not-needed' });
   assert.deepEqual(result.comparison.perTask.map(t => [t.task, t.baseline.passed, t.candidate.passed]), [['t-fix', 2, 2], ['t-plan', 2, 3]]);
 
   const blocked = [
@@ -89,10 +89,18 @@ test('VS-T08: a pinned, repeated, independently graded comparison is ingested wi
   // VS-T07: a record that swaps its grader or suite cannot pass trusted pins.
   const pinned = { graderDigest: ref('b'), suiteDigest: ref('a') };
   assert.equal(ingestRun(run(), 'run', pinned).outcome, 'ACCEPTED');
-  assert.deepEqual(ingestRun(run(), 'run', pinned).trust, { grader: 'pinned', suite: 'pinned', liveApproval: 'not-needed' });
+  assert.deepEqual(ingestRun(run(), 'run', pinned).trust, { grader: 'pinned', suite: 'pinned', tasks: 'declared', liveApproval: 'not-needed' });
   const regraded = ingestRun(run({ grader: { id: 'lenient', version: '2', digest: ref('9'), kind: 'deterministic', independent: true } }), 'run', pinned);
   assert.deepEqual(codes(regraded), ['UNTRUSTED_GRADER']);
   assert.deepEqual(codes(ingestRun(run({ suite: { id: 'easier', version: '1', digest: ref('8'), heldOut: true } }), 'run', pinned)), ['UNTRUSTED_SUITE']);
+  // The suite pin names the suite, not the task list; a task-list pin binds the plan.
+  const planPin = { ...pinned, tasksDigest: tasksDigest(['t-fix', 't-plan']) };
+  assert.equal(ingestRun(run(), 'run', planPin).outcome, 'ACCEPTED');
+  assert.equal(ingestRun(run(), 'run', planPin).plan.tasksDigest, planPin.tasksDigest);
+  const replanned = run({ plan: { trialsPerTask: 3, tasks: ['t-plan', 't-other'], successThreshold: 0.8 } });
+  for (const trial of replanned.trials) if (trial.task === 't-fix') trial.task = 't-other';
+  assert.equal(ingestRun(replanned, 'run', pinned).outcome, 'ACCEPTED', 'without a task pin the substitution is only declared');
+  assert.deepEqual(codes(ingestRun(replanned, 'run', planPin)), ['UNTRUSTED_PLAN']);
   assert.equal(ingestRun(run({ live: { calls: true, route: 'anthropic/claude-sonnet-5-5', approvalRef: 'owner cap 2026-12-08', budget: { limit: 5, unit: 'usd' } } })).outcome, 'ACCEPTED');
   assert.equal(ingestRun({ ...run(), extra: true }).outcome, 'BLOCKED');
   const single = run();

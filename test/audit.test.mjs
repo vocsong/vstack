@@ -110,6 +110,35 @@ test('VS-T02: audit is reproducible, read-only, reads only the commit and never 
   const partial = r.cli('audit', '--workspace', r.cwd);
   assert.equal(partial.code, 2);
   assert.match(partial.json.reasons[0].detail, /partial clone/);
+  r.git('config', '--unset', 'extensions.partialClone');
+  r.git('config', 'core.repositoryformatversion', '0');
+  assert.equal(r.cli('audit', '--workspace', r.cwd).code, 0);
+  r.git('config', 'remote.origin.promisor', 'true');
+  assert.equal(r.cli('audit', '--workspace', r.cwd).code, 2, 'a promisor remote can lazy-fetch too');
+  r.git('config', '--unset', 'remote.origin.promisor');
+});
+
+test('audit resolves the exact repository root and sees every root entry', t => {
+  const r = repo(t);
+  r.write({ 'README.md': '# a\n' });
+  const a = r.commit('a');
+  if (process.platform !== 'win32') {
+    // POSIX allows a trailing space; "repo " is a different repository from "repo".
+    const spaced = `${r.cwd} `;
+    mkdirSync(spaced);
+    execFileSync('git', ['init', '-qb', 'main'], { cwd: spaced });
+    execFileSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'other'], { cwd: spaced });
+    t.after(() => rmSync(spaced, { recursive: true, force: true }));
+    const other = r.cli('audit', '--workspace', spaced);
+    assert.equal(other.code, 0, other.out);
+    assert.notEqual(other.json.revision, a, 'the trailing-space repository is audited, not its sibling');
+  }
+  // A .vstack gitlink is a root entry, so policy selection expects project policy.
+  r.git('update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},.vstack`);
+  r.git('commit', '-qm', 'gitlink');
+  const audit = r.cli('audit', '--workspace', r.cwd).json;
+  assert.equal(audit.policy.vstackEntry, true);
+  assert.match(r.cli('recommend', '--workspace', r.cwd).json.recommendations.find(x => x.id === 'R-ONBOARD').rationale, /INVALID_POLICY/);
 });
 
 test('audit reports policy, controls and maturity without claiming enforcement', t => {
@@ -133,7 +162,7 @@ test('audit reports policy, controls and maturity without claiming enforcement',
   assert.equal(audit.policy.valid, true);
   assert.deepEqual(audit.policy.protected, ['.vstack/**']);
   assert.deepEqual([audit.maturity.level, audit.maturity.declared], ['VM1', 'VM2'], 'declarations alone never demonstrate VM2');
-  assert.deepEqual(audit.maturity.domains, []);
+  assert.deepEqual(audit.maturity.domains, [{ id: 'fallback', risk: 'V1', paths: ['**'], requiredChecks: 2, staticCheck: true, test: true, level: 'VM1', declared: 'VM2' }]);
   assert.deepEqual(validateShape(audit, auditSchema, 'audit', { legacyVersion: false }), []);
   assert.equal(audit.maturity.enforcementVerified, false);
   assert.equal(audit.layers.find(l => l.id === 'codebase-shape').status, 'present');

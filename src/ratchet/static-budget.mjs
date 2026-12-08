@@ -35,13 +35,15 @@ export function configSha256(budget) {
 
 const rulesOf = metrics => metrics.map(metric => ({ id: `${rulePrefix}${metric}`, version: 1 }));
 
-function findingsOf(metrics, perFile) {
+/** `strict`: a measurement must state every metric for every file; a baseline may omit zeros. */
+function findingsOf(metrics, perFile, { strict = false } = {}) {
   const findings = [];
   for (const file of Object.keys(perFile ?? {}).sort()) {
     const counts = perFile[file];
     if (!isRecord(counts)) throw new Error(`counts for ${file} must be an object`);
     for (const metric of metrics) {
-      const count = counts[metric] ?? 0;
+      if (strict && !Object.hasOwn(counts, metric)) throw new Error(`${file}.${metric} is missing from the measurement`);
+      const count = Object.hasOwn(counts, metric) ? counts[metric] : 0;
       if (!Number.isSafeInteger(count) || count < 0) throw new Error(`${file}.${metric} must be a non-negative integer`);
       if (count > 0) findings.push({ rule: `${rulePrefix}${metric}`, path: file, identity: '', severity: 'medium', count });
     }
@@ -91,6 +93,7 @@ export function findingsFromMeasurement(budget, measured, { revision, scannerVer
     scanner: { name: scannerName, version: scannerVersion },
     configSha256: configSha256(budget),
     rules: rulesOf(metrics),
-    findings: findingsOf(metrics, measured.perFile),
+    scanned: { paths: Object.keys(measured.perFile).sort() },
+    findings: findingsOf(metrics, measured.perFile, { strict: true }),
   };
 }

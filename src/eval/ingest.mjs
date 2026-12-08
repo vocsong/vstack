@@ -1,5 +1,9 @@
 import schema from '../../schemas/eval-run.schema.json' with { type: 'json' };
-import { validateShape } from '../policy.mjs';
+import { canonicalJSON } from '../attest.mjs';
+import { sha256, validateShape } from '../policy.mjs';
+
+/** Digest of a plan's task list, order-free, for a trusted --tasks-digest pin. */
+export const tasksDigest = tasks => `sha256:${sha256(canonicalJSON([...tasks].sort()))}`;
 
 /** The pin each variable kind is allowed to change; every other pin must match (spec section 5). */
 export const variablePins = Object.freeze({
@@ -65,8 +69,10 @@ export function ingestRun(run, where = 'run', pins = {}) {
   // facts, so a record that swaps in another grader cannot grade itself (VS-T07).
   if (pins.graderDigest !== undefined && run.grader.digest !== pins.graderDigest) block('UNTRUSTED_GRADER', 'grader digest does not match the trusted pin');
   if (pins.suiteDigest !== undefined && run.suite.digest !== pins.suiteDigest) block('UNTRUSTED_SUITE', 'suite digest does not match the trusted pin');
+  const planDigest = tasksDigest(run.plan.tasks);
+  if (pins.tasksDigest !== undefined && planDigest !== pins.tasksDigest) block('UNTRUSTED_PLAN', 'planned tasks do not match the trusted pin');
   const trust = { grader: pins.graderDigest === undefined ? 'declared' : 'pinned', suite: pins.suiteDigest === undefined ? 'declared' : 'pinned',
-    liveApproval: run.live.calls ? 'declared' : 'not-needed' };
+    tasks: pins.tasksDigest === undefined ? 'declared' : 'pinned', liveApproval: run.live.calls ? 'declared' : 'not-needed' };
   if (run.live.calls && (!run.live.route || !run.live.approvalRef || !run.live.budget)) {
     block('UNAUTHORIZED_LIVE_RUN', 'live calls need an explicit route, an approval reference and a budget set before the run');
   }
@@ -119,7 +125,7 @@ export function ingestRun(run, where = 'run', pins = {}) {
     environment: run.environment,
     producer: run.producer,
     live: run.live,
-    plan: run.plan,
+    plan: { ...run.plan, tasksDigest: planDigest },
     trust,
     profiles: summaries,
     comparison,

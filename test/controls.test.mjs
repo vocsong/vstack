@@ -52,6 +52,10 @@ test('a candidate registry never takes effect and must follow the lifecycle', ()
   const wiped = diffControls(registry(liveForRetire), registry({ ...liveForRetire, version: 2, state: 'retired', evidence: { reproRefs: [] },
     retirement: { rationale: 'obsolete', riskAcceptance: 'owner accepts' } }));
   assert.ok(wiped.reasons.some(r => r.code === 'EVIDENCE_REMOVED' && /sha256:a{64}/.test(r.detail)));
+  // Replacing a provisional fixture with the real one is fine while the original digest stays recorded.
+  const provisional = control({ evidence: { reproRefs: [ref('a')], negativeFixtureRef: ref('a') } });
+  const replaced = diffControls(registry(provisional), registry({ ...provisional, version: 2, evidence: { reproRefs: [ref('a')], negativeFixtureRef: ref('c') } }));
+  assert.deepEqual(replaced.reasons, []);
   // VS-T07: an active control quietly narrowed under the same state is still an untrusted change.
   const live = control({ state: 'active', evidence: proved, approval });
   const narrowed = diffControls(registry(live), registry({ ...live, version: 2, scope: { paths: ['engine/legacy/**'], risk: 'V1' } }));

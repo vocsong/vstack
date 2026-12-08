@@ -97,9 +97,11 @@ export function diffControls(base, candidate) {
       // Past `proposed`, any edit — a promotion, a retirement or a quiet change to scope or
       // evidence under the same state — needs protected review before it counts.
       // Evidence is kept for life, retirement included (spec section 2).
-      const kept = c.record.evidence;
-      const dropped = [...b.record.evidence.reproRefs.filter(ref => !kept.reproRefs.includes(ref)),
-        ...['positiveFixtureRef', 'negativeFixtureRef'].filter(k => b.record.evidence[k] && b.record.evidence[k] !== kept[k])];
+      // A digest may move between slots (a provisional fixture replaced by the real one, with the
+      // original kept in reproRefs), but every digest the base recorded must still be there.
+      const digests = e => new Set([...e.reproRefs, e.positiveFixtureRef, e.negativeFixtureRef].filter(Boolean));
+      const kept = digests(c.record.evidence);
+      const dropped = [...digests(b.record.evidence)].filter(ref => !kept.has(ref));
       if (dropped.length) problems.push(reason('EVIDENCE_REMOVED', `${id}: evidence must be kept; the candidate drops ${dropped.join(', ')}`));
       if (beyondProposal(b.record.state) || beyondProposal(c.record.state)) {
         problems.push(reason('CANDIDATE_CONTROL_UNTRUSTED', `${id}: a change to a ${b.record.state} control (now ${c.record.state}) takes effect only after protected review lands it on the base`));

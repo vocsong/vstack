@@ -162,6 +162,7 @@
             "required": [
               "id",
               "level",
+              "paths",
               "require"
             ]
           }
@@ -375,16 +376,46 @@
             "required": [
               "id",
               "risk",
-              "requiredChecks"
+              "paths",
+              "requiredChecks",
+              "staticCheck",
+              "test",
+              "level",
+              "declared"
             ],
             "properties": {
               "id": {
                 "type": "string"
               },
               "risk": {},
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "requiredChecks": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "staticCheck": {
+                "type": "boolean"
+              },
+              "test": {
+                "type": "boolean"
+              },
+              "level": {
+                "enum": [
+                  "VM0",
+                  "VM1"
+                ]
+              },
+              "declared": {
+                "enum": [
+                  "VM0",
+                  "VM1",
+                  "VM2"
+                ]
               }
             }
           }

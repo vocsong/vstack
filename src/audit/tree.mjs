@@ -5,18 +5,26 @@ const maxBytes = 256 * 1024;
 
 /** The repository root for a workspace path, so a subdirectory never narrows what is read. */
 export function repoRoot(workspace) {
-  const top = git(realpathSync.native(workspace), 'rev-parse', '--show-toplevel').toString('utf8').trim();
+  // Strip only Git's line ending: a trailing space is part of a valid POSIX path.
+  const top = git(realpathSync.native(workspace), 'rev-parse', '--show-toplevel').toString('utf8').replace(/\r?\n$/, '');
   return realpathSync.native(top);
 }
 
+const configValues = (cwd, ...args) => {
+  try { return git(cwd, 'config', ...args).toString('utf8').split('\n').filter(Boolean); } catch { return []; }
+};
+
 /**
- * Refuse partial clones: reading a missing blob there makes Git fetch it from the promisor
- * remote, which would be hidden network access from a read-only command.
+ * Refuse partial clones and promisor remotes: reading a missing blob there makes Git fetch it,
+ * which would be hidden network access from a read-only command.
  */
 function refusePartialClone(cwd) {
-  let value = '';
-  try { value = git(cwd, 'config', '--get', 'extensions.partialclone').toString('utf8').trim(); } catch { return; }
-  if (value) throw new Error('partial clone: reading its objects can fetch from a remote; use a full clone');
+  const extension = configValues(cwd, '--get', 'extensions.partialclone');
+  const promisors = configValues(cwd, '--bool', '--get-regexp', '^remote\\..*\\.promisor$')
+    .filter(line => line.trim().endsWith(' true'));
+  if (extension.length || promisors.length) {
+    throw new Error('partial clone or promisor remote: reading its objects can fetch from a remote; use a full clone');
+  }
 }
 
 /** Resolve a revision argument (default HEAD) to a full commit ID without reading the worktree. */
@@ -40,10 +48,13 @@ export function openTree(workspace, revision) {
   const tree = git(cwd, 'rev-parse', '--verify', `${commit}^{tree}`).toString('utf8').trim();
   const files = listTree(cwd, commit).map(({ path }) => path).sort();
   const present = new Set(files);
+  // Root entry names of every type (blobs, trees, gitlinks), as policy selection sees them.
+  const rootEntries = git(cwd, 'ls-tree', '-z', '--name-only', commit).toString('latin1').split('\0').filter(Boolean);
   return {
     commit,
     tree,
     files,
+    rootEntries,
     has: path => present.has(path),
     /** Bytes of a regular file, or null when absent, too large, a link or unreadable. */
     read(path) {

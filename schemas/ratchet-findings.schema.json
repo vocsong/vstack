@@ -59,6 +59,24 @@
       "items": {
         "$ref": "#/$defs/finding"
       }
+    },
+    "scanned": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "paths"
+      ],
+      "description": "Optional: every file the scanner read. When present, baseline debt in a file that still exists but was not read blocks the comparison instead of counting as removed.",
+      "properties": {
+        "paths": {
+          "type": "array",
+          "maxItems": 1000000,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/path"
+          }
+        }
+      }
     }
   },
   "$defs": {

@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import reportSchema from '../schemas/ratchet-report.schema.json' with { type: 'json' };
 import { validateShape } from '../src/policy.mjs';
 import { fingerprint, validateBaseline } from '../src/ratchet/baseline.mjs';
+import { compareRatchet } from '../src/ratchet/compare.mjs';
+import { sha256 } from '../src/policy.mjs';
 import { baselineFromBudget, findingsFromMeasurement } from '../src/ratchet/static-budget.mjs';
 
 const cliPath = fileURLToPath(new URL('../cli/vstack.mjs', import.meta.url));
@@ -75,11 +77,14 @@ function legacyRepo(t, extra) {
 
 test('VS-T05: removals pass, a new violation fails despite a falling count, severity increases fail', t => {
   const { r, base, candidate } = legacyRepo(t);
-  const unchanged = r.ratchet(base, candidate, findings(candidate, legacy));
+  const unchanged = r.ratchet(base, candidate, findings(candidate, legacy), '--evaluated-at', '2026-12-01');
   assert.equal(unchanged.code, 0, unchanged.out);
   assert.deepEqual(validateShape(unchanged.json, reportSchema, 'ratchet-report', { legacyVersion: false }), []);
   assert.equal(unchanged.json.summary.unchanged, 6);
-  assert.deepEqual(unchanged.json.binding, { base, candidate, evaluatedAt: '2026-12-01T00:00:00.000Z', clock: 'commit-dates' });
+  assert.deepEqual(unchanged.json.binding, { base, candidate, evaluatedAt: '2026-12-01T00:00:00.000Z', clock: 'supplied' });
+  const wall = r.ratchet(base, candidate, findings(candidate, legacy)).json.binding;
+  assert.equal(wall.clock, 'wall');
+  assert.ok(Date.parse(wall.evaluatedAt) >= Date.now() - 600000, 'the default clock is the current time');
   assert.match(unchanged.json.baseline.sha256, /^[0-9a-f]{64}$/);
 
   const removed = r.ratchet(base, candidate, findings(candidate, legacy.slice(2)));
@@ -212,11 +217,11 @@ test('non-ratchetable rules always fail; exceptions need an owner, a scope and a
   assert.equal(forbidden.code, 1, 'debt in a non-ratchetable rule is never grandfathered');
   assert.equal(forbidden.json.findings.find(f => f.rule === 'secret').outcome, 'forbidden');
 
-  const excepted = r.ratchet(base, candidate, findings(candidate, [...legacy, edge('src/f.js', 'f->db')]));
+  const excepted = r.ratchet(base, candidate, findings(candidate, [...legacy, edge('src/f.js', 'f->db')]), '--evaluated-at', '2026-12-15');
   assert.equal(excepted.code, 6, excepted.out);
   assert.equal(excepted.json.outcome, 'PASS_WITH_EXCEPTIONS');
   assert.equal(excepted.json.findings.find(f => f.outcome === 'excepted').exception.owner, 'platform-team');
-  const exceeded = r.ratchet(base, candidate, findings(candidate, [...legacy, edge('src/f.js', 'f->db', 2)]));
+  const exceeded = r.ratchet(base, candidate, findings(candidate, [...legacy, edge('src/f.js', 'f->db', 2)]), '--evaluated-at', '2026-12-15');
   assert.equal(exceeded.code, 1);
   assert.ok(exceeded.json.reasons.some(x => x.code === 'EXCEPTION_EXCEEDED'));
   r.write({ 'src/g.js': '' });
@@ -239,7 +244,18 @@ test('non-ratchetable rules always fail; exceptions need an owner, a scope and a
   const revived = r.ratchet(laterBase, backdated, findings(backdated, [...legacy, edge('src/f.js', 'f->db')]));
   assert.equal(revived.code, 1, revived.out);
   assert.ok(revived.json.reasons.some(x => x.code === 'EXCEPTION_EXPIRED'));
-  assert.equal(revived.json.binding.evaluatedAt, '2027-01-02T00:00:00.000Z');
+  assert.ok(Date.parse(revived.json.binding.evaluatedAt) >= Date.parse('2027-01-02T00:00:00.000Z'));
+  // Nor under a base committed before the expiry: once the real date passes it, a backdated commit gains nothing.
+  r.checkout(base);
+  r.write({ 'src/j.js': '' });
+  const early = r.commit('backdated under an early base', '2026-12-30T00:00:00Z');
+  const later = compareRatchet({ cwd: r.cwd, base, candidate: early, ratchet: 'deps', now: Date.parse('2027-02-01T00:00:00Z'),
+    findingsBytes: Buffer.from(JSON.stringify(findings(early, [...legacy, edge('src/f.js', 'f->db')]))) });
+  assert.equal(later.outcome, 'FAIL');
+  assert.ok(later.reasons.some(x => x.code === 'EXCEPTION_EXPIRED'));
+  assert.equal(compareRatchet({ cwd: r.cwd, base, candidate: early, ratchet: 'deps', now: Date.parse('2026-12-31T23:00:00Z'),
+    findingsBytes: Buffer.from(JSON.stringify(findings(early, [...legacy, edge('src/f.js', 'f->db')]))) }).outcome, 'PASS_WITH_EXCEPTIONS',
+    'an exception holds through the end of its expiry day');
 
   const impossible = legacyRepo(t, { exceptions: [{ fingerprint: fp('src/f.js', 'f->db'), owner: 'x', justification: 'y', expires: '2026-99-99' }] });
   const bad = impossible.r.ratchet(impossible.base, impossible.candidate, findings(impossible.candidate, [...legacy, edge('src/f.js', 'f->db')]));
@@ -299,6 +315,53 @@ test('VS-T04: a ratchet control is proved when its positive fixture passes and i
     '--positive', positive, '--negative', negative).json.reasons[0].code, 'BASE_NOT_ANCESTOR');
 });
 
+test('VS-T04: a check control is proved by a confirmed replay bound to the base, its policy and the control\'s check', t => {
+  const r = repo(t);
+  const testFile = 'grant.test.mjs';
+  const policy = { version: 2, keys: [], rules: [], protected: ['.vstack/**'],
+    fallback: { id: 'fallback', level: 'V0', require: ['grant.test'] },
+    checks: [{ id: 'grant.test', kinds: ['unit'], source: 'run', level: 'V0', report: 'tap', timeoutMs: 20000,
+      argv: ['node', '--test', '--test-reporter=tap', '--test-reporter-destination={report}', testFile] }] };
+  const control = { schemaVersion: 1, id: 'C-GRANT', version: 1, layer: 'testing', intent: 'Resumed jobs keep their grant',
+    scope: { paths: ['subject.mjs'], risk: 'V1' }, enforcement: { adapter: 'check', checkId: 'grant.test' }, evidence: { reproRefs: [] },
+    ownerRole: 'repository-maintainer', state: 'proposed', provenance: { proposedBy: 'vretro', observations: [] } };
+  r.write({ 'subject.mjs': 'export default 41;\n', '.vstack/policy.json': policy, '.vstack/controls/C-GRANT.json': control });
+  const base = r.commit('base');
+  r.write({ 'subject.mjs': 'export default 42;\n', [testFile]: "import test from 'node:test';\nimport assert from 'node:assert/strict';\n" +
+    "import value from './subject.mjs';\ntest('grant', () => assert.equal(value, 42));\n" });
+  const candidate = r.commit('fix');
+  const task = JSON.stringify({ version: 2, id: 'grant', implementer: { id: 'builder', family: 'openai' }, level: 'V0',
+    scope: { include: ['**'] }, criteria: [{ id: 'AC', description: 'Replay', checks: ['grant.test'] }] });
+  const taskFile = r.file(task);
+  const replayed = r.cli('replay', '--workspace', r.cwd, '--base', base, '--candidate', candidate, '--task', taskFile,
+    '--task-sha256', sha256(task), '--check', 'grant.test', '--test', testFile, '--name', 'grant');
+  assert.equal(replayed.code, 0, replayed.out);
+  const replayFile = r.file(replayed.out);
+  const prove = (file, extra = []) => r.cli('controls', 'prove', '--workspace', r.cwd, '--base', base, '--control', 'C-GRANT', '--replay', file, ...extra);
+
+  const proof = prove(replayFile);
+  assert.equal(proof.code, 0, proof.out);
+  assert.equal(proof.json.result, 'PROVEN');
+  assert.deepEqual([proof.json.replay.base, proof.json.replay.candidate, proof.json.replay.result], [base, candidate, 'CONFIRMED']);
+  assert.deepEqual([proof.json.control.id, proof.json.control.version], ['C-GRANT', 1]);
+
+  const edited = mutate => r.file(JSON.stringify(mutate(JSON.parse(replayed.out))));
+  const notConfirmed = prove(edited(x => ({ ...x, result: 'INCONCLUSIVE' })));
+  assert.equal(notConfirmed.code, 1);
+  assert.equal(notConfirmed.json.result, 'NOT_PROVEN');
+  for (const [mutate, why] of [
+    [x => ({ ...x, binding: { ...x.binding, base: candidate } }), 'another base'],
+    [x => ({ ...x, binding: { ...x.binding, policySha256: 'f'.repeat(64) } }), 'another policy'],
+    [x => ({ ...x, candidate: { ...x.candidate, id: 'other.test' } }), 'another check'],
+  ]) {
+    const out = prove(edited(mutate));
+    assert.equal(out.code, 2, why);
+    assert.ok(out.json.reasons.some(x => x.code === 'REPLAY_BINDING_MISMATCH'), `${why}: ${out.out}`);
+  }
+  assert.equal(r.cli('controls', 'prove', '--workspace', r.cwd, '--base', base, '--control', 'C-GRANT', '--positive', replayFile, '--negative', replayFile).code, 2,
+    'a check control is not proved with findings fixtures');
+});
+
 test('A09: Vocs Code static-budget fileCeilings port to a ratchet baseline that survives the real file', t => {
   const opts = { scannerVersion: 'static-budget@a0af72a' };
   const ported = baselineFromBudget(staticBudget, opts);
@@ -313,7 +376,8 @@ test('A09: Vocs Code static-budget fileCeilings port to a ratchet baseline that 
   r.write({ 'src/main/new.ts': 'export {}' });
   const candidate = r.commit('candidate');
   // measure() reports every file in scope, zeros included.
-  const perFile = { ...structuredClone(staticBudget.fileCeilings), 'src/main/new.ts': Object.fromEntries(Object.keys(staticBudget.ceilings).map(m => [m, 0])) };
+  const full = counts => Object.fromEntries(Object.keys(staticBudget.ceilings).map(m => [m, counts[m] ?? 0]));
+  const perFile = { ...Object.fromEntries(Object.entries(staticBudget.fileCeilings).map(([f, c]) => [f, full(c)])), 'src/main/new.ts': full({}) };
   const run = measured => r.cli('ratchet', '--workspace', r.cwd, '--base', base, '--candidate', candidate, '--ratchet', 'static-budget',
     '--findings', r.file(findingsFromMeasurement(staticBudget, { perFile: measured }, { ...opts, revision: candidate })));
 
@@ -352,6 +416,20 @@ test('A09: Vocs Code static-budget fileCeilings port to a ratchet baseline that 
     assert.equal(r.cli('ratchet', 'adapt', '--adapter', 'static-budget', '--budget', budgetFile, '--scanner-version', 'x',
       '--measured', r.file(measured), '--revision', candidate).code, 2, JSON.stringify(measured));
   }
+  // A null or missing count inside a measurement is missing evidence too.
+  const someFile = Object.keys(perFile)[0];
+  for (const counts of [{ ...perFile[someFile], nonNull: null }, Object.fromEntries(Object.entries(perFile[someFile]).filter(([m]) => m !== 'nonNull'))]) {
+    assert.throws(() => findingsFromMeasurement(staticBudget, { perFile: { ...perFile, [someFile]: counts } }, { ...opts, revision: candidate }),
+      /must be a non-negative integer|missing from the measurement/);
+  }
+  // A file that still exists but was not read cannot have its debt counted as removed.
+  r.write({ 'relay/src/account.ts': '// still here' });
+  const withFile = r.commit('file still present');
+  const { 'relay/src/account.ts': _skipped, ...partial } = perFile;
+  const unscanned = r.cli('ratchet', '--workspace', r.cwd, '--base', base, '--candidate', withFile, '--ratchet', 'static-budget',
+    '--findings', r.file(findingsFromMeasurement(staticBudget, { perFile: partial }, { ...opts, revision: withFile })));
+  assert.equal(unscanned.code, 2, unscanned.out);
+  assert.deepEqual(unscanned.json.reasons.map(x => x.code), ['UNSCANNED_PATH']);
   // A global ceiling tighter than the per-file sum cannot be ported per file without loosening it.
   const nonNullSum = Object.values(staticBudget.fileCeilings).reduce((n, c) => n + (c.nonNull ?? 0), 0);
   assert.ok(nonNullSum <= staticBudget.ceilings.nonNull, 'the real budget is consistent');

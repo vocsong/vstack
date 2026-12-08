@@ -16,15 +16,20 @@ function isAncestor(cwd, base, candidate) {
 const committed = (cwd, commit) => Number(git(cwd, 'show', '-s', '--format=%ct', commit).toString('utf8').trim()) * 1000;
 
 /**
- * The date exceptions expire against. A trusted caller may supply it (`--evaluated-at`, for
- * example today's date from the controller). Otherwise it is the later of the base and candidate
- * committer times in UTC: reproducible, and never earlier than the trusted base, so a backdated
- * candidate cannot revive an exception that had expired when the base was committed.
+ * The instant exceptions expire against. A trusted caller may supply it (`--evaluated-at`), which
+ * makes a rerun reproducible. Otherwise it is the current time, but never earlier than the base
+ * or candidate commit: a commit date is set by whoever made the commit, so it can only make the
+ * check stricter, never revive an exception that has already expired.
  */
-function clock(cwd, base, candidate, supplied) {
+function clock(cwd, base, candidate, supplied, now) {
   if (supplied !== undefined) return { evaluatedAt: supplied, clock: 'supplied' };
-  return { evaluatedAt: new Date(Math.max(committed(cwd, base), committed(cwd, candidate))).toISOString(), clock: 'commit-dates' };
+  const at = Math.max(now, committed(cwd, base), committed(cwd, candidate));
+  // An absurd commit date (year 10000 and beyond) is clamped, not trusted to format.
+  return { evaluatedAt: new Date(Math.min(at, 253402300799999)).toISOString(), clock: 'wall' };
 }
+
+/** An exception holds through the end of its expiry day in UTC. */
+const expired = (expires, evaluatedAt) => Date.parse(`${expires}T23:59:59.999Z`) < Date.parse(evaluatedAt);
 
 /** Path comparison for protected inputs folds case: a checkout on a case-insensitive filesystem reads TOOLS/x as tools/x. */
 const fold = value => value.toLowerCase();
@@ -34,7 +39,7 @@ const fold = value => value.toLowerCase();
  * (spec section 3). New, worsened or forbidden findings fail even when the total falls; anything
  * that makes the comparison untrustworthy blocks instead of passing.
  */
-export function compareRatchet({ cwd, base, candidate, ratchet, findingsBytes, findingsSha256, evaluatedAt }) {
+export function compareRatchet({ cwd, base, candidate, ratchet, findingsBytes, findingsSha256, evaluatedAt, now = Date.now() }) {
   const reasons = [];
   const block = (code, detail) => reasons.push({ code, detail });
   const report = {
@@ -54,7 +59,7 @@ export function compareRatchet({ cwd, base, candidate, ratchet, findingsBytes, f
     block('BASE_NOT_ANCESTOR', 'base is not an ancestor of the candidate');
     return done();
   }
-  Object.assign(report.binding, clock(cwd, base, candidate, evaluatedAt));
+  Object.assign(report.binding, clock(cwd, base, candidate, evaluatedAt, now));
 
   const baselinePath = `${ratchetsDir}/${ratchet}.json`;
   const baseView = openTree(cwd, base);
@@ -100,11 +105,21 @@ export function compareRatchet({ cwd, base, candidate, ratchet, findingsBytes, f
   for (const id of baseRules.keys()) if (!reported.has(id)) block('RULE_NOT_REPORTED', `scanner did not report rule ${id}; missing evidence cannot clear its debt`);
   if (reasons.length) return done();
 
+  // A scanner that says which files it read lets a skipped file block instead of clearing debt.
+  if (parsed.scanned) {
+    const read = new Set(parsed.scanned.paths);
+    const candidateView = openTree(cwd, candidate);
+    const withFindings = new Set(current.entries.map(e => e.path));
+    const unscanned = [...new Set(baseline.entries.map(e => e.path))]
+      .filter(path => candidateView.has(path) && !read.has(path) && !withFindings.has(path)).sort();
+    if (unscanned.length) block('UNSCANNED_PATH', `baseline debt sits in files the scanner did not read: ${unscanned.slice(0, 20).join(', ')}`);
+    if (reasons.length) return done();
+  }
+
   const before = new Map(baseline.entries.map(e => [e.fingerprint, e]));
   const after = new Map(current.entries.map(e => [e.fingerprint, e]));
   const movedInto = new Map([...renames].map(([from, to]) => [to, from]));
   const consumed = new Set();
-  const today = report.binding.evaluatedAt.slice(0, 10);
   const exceptions = new Map(baselineRecord.exceptions.map(x => [x.fingerprint, x]));
   const rows = [];
 
@@ -127,7 +142,7 @@ export function compareRatchet({ cwd, base, candidate, ratchet, findingsBytes, f
     let exception;
     if (failing.has(outcome) && outcome !== 'forbidden') {
       const x = exceptions.get(entry.fingerprint) ?? (prior ? exceptions.get(prior.fingerprint) : undefined);
-      if (x && x.expires < today) block('EXCEPTION_EXPIRED', `exception for ${entry.rule} at ${entry.path} expired on ${x.expires}`);
+      if (x && expired(x.expires, report.binding.evaluatedAt)) block('EXCEPTION_EXPIRED', `exception for ${entry.rule} at ${entry.path} expired on ${x.expires}`);
       else if (x && x.maxCount !== undefined && entry.count > x.maxCount) block('EXCEPTION_EXCEEDED', `${entry.rule} at ${entry.path} exceeds its exception count`);
       else if (x) { outcome = 'excepted'; exception = { owner: x.owner, expires: x.expires, justification: x.justification }; }
     }

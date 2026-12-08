@@ -66,7 +66,7 @@ function packageScripts(view) {
 
 function auditPolicy(view) {
   // Same test as policy selection: a root entry named .vstack in any case means project policy is expected.
-  const vstackEntry = view.files.some(f => f.split('/')[0].toLowerCase() === '.vstack');
+  const vstackEntry = view.rootEntries.some(name => name.toLowerCase() === '.vstack');
   if (!view.has(repoPolicyPath)) return { path: repoPolicyPath, present: false, vstackEntry, valid: false, sha256: null, errors: [], protected: [], checks: [], rules: [] };
   const bytes = view.read(repoPolicyPath);
   const { value, error } = view.json(repoPolicyPath);
@@ -83,8 +83,11 @@ function auditPolicy(view) {
     checks: checks.filter(c => c && typeof c.id === 'string').map(c => ({
       id: c.id, level: c.level ?? null, source: c.source ?? null, kinds: Array.isArray(c.kinds) ? sortStrings(c.kinds) : [],
     })).sort((a, b) => a.id < b.id ? -1 : 1),
-    rules: (Array.isArray(value?.rules) ? value.rules : []).filter(r => r && typeof r.id === 'string')
-      .map(r => ({ id: r.id, level: r.level ?? null, require: Array.isArray(r.require) ? [...r.require] : [] })),
+    // The fallback is a rule too: it is the domain for every path no other rule matches.
+    rules: [...(Array.isArray(value?.rules) ? value.rules : []), ...(value?.fallback ? [{ ...value.fallback, paths: ['**'] }] : [])]
+      .filter(r => r && typeof r.id === 'string')
+      .map(r => ({ id: r.id, level: r.level ?? null, paths: Array.isArray(r.paths) ? [...r.paths] : [],
+        require: Array.isArray(r.require) ? [...r.require] : [] })),
   };
 }
 
@@ -138,6 +141,20 @@ function layers({ view, policy, scripts, tests, controls, baselines, evals }) {
  * support once enforcement is shown. `domains` lists the policy's risk domains, because maturity
  * is judged per domain and risk, not as one ranking.
  */
+/**
+ * One risk domain (a policy rule or the fallback): VM2 is declared only when that domain's own
+ * required checks include both a static check and a test, and the policy protects paths. It
+ * never exceeds the repository's declared level, and its demonstrated level stops at VM1.
+ */
+function domainMaturity(rule, policy, repository) {
+  const kinds = new Set(rule.require.flatMap(id => policy.checks.find(c => c.id === id)?.kinds ?? []));
+  const staticCheck = ['lint', 'types', 'security'].some(k => kinds.has(k));
+  const test = ['unit', 'regression', 'integration', 'contract', 'negative'].some(k => kinds.has(k));
+  const declared = repository === 'VM0' ? 'VM0' : repository === 'VM2' && staticCheck && test ? 'VM2' : 'VM1';
+  return { id: rule.id, risk: rule.level, paths: rule.paths, requiredChecks: rule.require.length, staticCheck, test,
+    level: declared === 'VM0' ? 'VM0' : 'VM1', declared };
+}
+
 function maturity({ instructions, overlay: o, policy, byLayer }) {
   const evidence = [];
   let declared = 'VM0';
@@ -156,7 +173,7 @@ function maturity({ instructions, overlay: o, policy, byLayer }) {
     advisory: true,
     enforcementVerified: false,
     evidence: sortStrings(evidence),
-    domains: policy.valid ? policy.rules.map(r => ({ id: r.id, risk: r.level, requiredChecks: r.require.length })) : [],
+    domains: policy.valid ? policy.rules.map(rule => domainMaturity(rule, policy, declared)) : [],
     note: 'From declarations only. VM2 and above need evidence that the checks are enforced (for example a verified report or a protected gate run), which a read-only audit cannot observe.',
   };
 }

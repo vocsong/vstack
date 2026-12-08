@@ -81,7 +81,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # Windows runs the full suite in 10 to 15 minutes; leave headroom so a slow runner is not a red build.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:

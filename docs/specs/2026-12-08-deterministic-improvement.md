@@ -289,9 +289,8 @@ Overlaps with this specification, named so nothing is built twice:
 7. **`vretro`, `vformal`, `vsetup`, `vmerge`** (A03). `vretro` already proposes ratchets; its
    proposals become observation and control records. `vformal` keeps authoring L3 checks.
 8. **Replay.** `vstack replay` already proves red on base and green on candidate for a test.
-   `vstack controls prove` covers ratchet controls and binds the proof to the control record. For
-   a control enforced by a check, replay proves the check but does not yet read the control
-   record or bind its version; that binding is left for a later slice (see section 15).
+   `vstack controls prove --replay` reuses that output for a control enforced by a check and
+   binds it to the control record, the base and the base policy; it does not run a second replay.
 
 ## 15. As built (VS1 to VS3)
 
@@ -311,12 +310,13 @@ Decisions taken while building, within the settled scope:
 
 - **The audit reads one commit, not the working tree.** That makes it byte-reproducible and makes
   running a discovered script impossible rather than merely avoided. A subdirectory workspace
-  reads the whole repository. A partial clone is refused, because reading a missing object would
-  fetch it from the remote. Script bodies are reported as SHA-256 digests, since scripts can
+  reads the whole repository. A partial clone or a promisor remote is refused, because reading a
+  missing object would fetch it from the remote. Script bodies are reported as SHA-256 digests, since scripts can
   embed credentials.
 - **Maturity** reports `level`, which is what the audit itself can show and never goes above
   `VM1`, and `declared`, which is what the declarations would support once enforcement is shown.
-  It also lists the policy's rules as risk `domains`, so a reader can judge per domain.
+  The same pair is given for each policy rule and the fallback (`domains`), judged from the
+  checks that domain requires.
 - **Only the trusted tree's records count.** `controls diff` reports every effective state from
   the base and lists candidate changes for protected review. A candidate can add a control in
   `observed`, `triaged` or `proposed`. Any change to a control past `proposed` (even one that
@@ -332,31 +332,37 @@ Decisions taken while building, within the settled scope:
   `.vstack/ratchets/**` or the baseline's `protectedInputs`. That last check compares paths
   case-insensitively, includes submodule pointers, and overrides repository diff config that
   could hide a change. Both the baseline and the findings must carry a configuration digest.
-- **Exceptions expire against a trusted clock.** By default that is the later of the base and
-  candidate committer dates in UTC: reproducible, and a candidate cannot backdate itself below
-  the base. A controller can pass `--evaluated-at` with the real date. Expiry dates must be real
-  calendar dates.
+- **Exceptions expire against a clock the candidate cannot set.** By default that is the current
+  time, never earlier than either commit. `--evaluated-at` makes a rerun reproducible, and the
+  report says which clock was used. Expiry dates must be real calendar dates.
+- **Coverage.** Findings may list the files the scanner read. Debt in a file that still exists
+  but was not read then blocks instead of counting as removed, so a partial scan cannot clear it.
 - **The static-budget port** maps each `(file, metric)` ceiling to one finding and keeps the
   implicit zero for files that are not listed. It refuses a budget whose global ceiling is below
-  the per-file sum, so the per-file port is never looser than the original, and it refuses an
-  empty or missing measurement. One difference is deliberate: a renamed file keeps its findings,
+  the per-file sum, so the per-file port is never looser than the original. It also refuses a
+  measurement that is empty, missing, or missing a count, and lists every measured file as
+  scanned. One difference is deliberate: a renamed file keeps its findings,
   as section 3 asks, where Vocs Code's script checks the new path against zero. On Vocs Code
   `7615741`, Vocs Code's own per-file comparison and `vstack ratchet` against the ported baseline
   agree: 547 files measured, 0 failures, all 242 findings unchanged. Vocs Code can keep its own
   script until it switches to `vstack ratchet adapt` and `vstack ratchet` in its CI.
 - **`vstack controls prove`** reads the control from `--revision`, which the controller chooses
   from the protected branch just as it chooses `--base`. When the base already holds the
-  control, its enforcement must be unchanged there.
+  control, its enforcement must be unchanged there. A ratchet control is proved with findings
+  fixtures. A check control is proved with a `vstack replay` output, which must be `CONFIRMED` and
+  bound to `--base`, the base policy digest and the control's check.
 - **`vstack eval` only ingests.** It blocks a run in any of these cases:
   - its profiles differ in more than the variable under test;
   - it is graded by the system under test;
   - it made live calls but declares no route, approval or budget;
   - it skipped a planned task, ran an unplanned one, or has a missing or duplicate trial;
-  - its grader or suite does not match a trusted `--grader-digest` or `--suite-digest`.
+  - its grader, suite or task list does not match a trusted `--grader-digest`, `--suite-digest`
+    or `--tasks-digest`.
 
-  The pass rate is computed over attempted trials. Without pins, the grader, suite and live
-  approval are reported as `declared`: ingest checks that they are there, not that they are
+  The pass rate is computed over attempted trials. Without pins, the grader, suite, task list
+  and live approval are reported as `declared`: ingest checks that they are there, not that they are
   genuine. Runs are never pooled, and `promotion` is always `none`.
 
-Not built here, and left for later slices: binding `vstack replay` to a check-enforced control's
-version, and ingesting a real CE3 record (DI4).
+Not built here, and left for a later slice: ingesting a real CE3 record (DI4). The proof inputs
+(findings files and replay output) come from a trusted runner and are not signed; signing them
+is also left for later.
