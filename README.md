@@ -144,6 +144,11 @@ Overlays layer in order (`bundled skill → ~/.vstack/ → .vstack/` in the repo
 | `vstack gate` | Decide using eligible signed evidence without running checks. |
 | `vstack replay` | Prove a named test goes red on the base and green on the candidate. See [replay flags and exit codes](docs/operator-guide.md#replay-and-baseline-inventory). |
 | `vstack onboard` | Discover checks, write `.vstack/` policy and overlays, wire hooks/MCP/workflow, and prove the setup. See [onboarding guide](docs/onboarding.md). |
+| `vstack audit` | Read-only control inventory of one commit, with layers, gaps, unknowns and an advisory maturity level. See [improvement loop](docs/improvement.md). |
+| `vstack recommend` | Deterministic gap fixes, plus control proposals from repeated observations. Advisory; it approves nothing. |
+| `vstack controls` | List control records, diff a candidate's registry against the trusted base, or prove a ratchet control's fixtures. |
+| `vstack ratchet` | Fail new or worsened findings against an approved baseline in the base tree; block on anything not comparable. |
+| `vstack eval` | Ingest shared evaluation records and check that each comparison is fair, complete and independently graded. |
 
 ```sh
 node cli/vstack.mjs --help
@@ -167,6 +172,6 @@ node cli/vstack.mjs --help
 
 - **Visual overview:** [how vstack works](docs/how-vstack-works.html): the layers, the life of a change, and how the engine decides (open it in a browser)
 - **Getting started:** [install guide](docs/install.md) · [onboarding](docs/onboarding.md) · [playbooks](docs/playbooks.md)
-- **Operations & security:** [operator guide](docs/operator-guide.md) · [threat model](docs/threat-model.md) · [project CI & release gate](docs/project-ci.md)
+- **Operations & security:** [operator guide](docs/operator-guide.md) · [improvement loop](docs/improvement.md) · [threat model](docs/threat-model.md) · [project CI & release gate](docs/project-ci.md)
 - **Integrations:** [hooks](docs/hooks.md) · [MCP server](docs/mcp.md) · [learning loop](docs/history.md) · [Vocs Code integration](docs/vocs-code-integration.md)
 - **Reference:** [AEVF v1.0 specification (PDF)](docs/AEVF_v1.0_Agentic_Engineering_Verification_Framework.pdf) · [spec deviations](docs/spec-deviations.md)

@@ -60,6 +60,13 @@ For each pattern, choose the **highest** fix that works:
 
 Keep a table: rule → what enforces it (structure / check / test / text).
 
+To make a pattern durable, write each substantiated occurrence as an observation record (vstack's
+`schemas/observation.schema.json`) outside the repo, with one stable `invariant` per pattern, and run
+`vstack recommend --workspace <repo> --observations <file>`. Repeats come back as `proposed` control
+records. Commit one under `.vstack/controls/` as a normal reviewed change; never set it to
+`approved` or `active` yourself. A ratchet fix gets a baseline under `.vstack/ratchets/` that
+`vstack ratchet` checks (see the vstack improvement-loop docs).
+
 ## 4. Hand back
 
 Rank structure → automated check → test → docs/skills, then substantiation, recurrence and a

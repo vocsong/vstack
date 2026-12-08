@@ -24,6 +24,11 @@ merge methods (`gh pr list --state merged --limit 20`), where decisions are reco
 specs). Check that each harness's instruction file actually reaches the agent — e.g. a CLAUDE.md
 that doesn't import AGENTS.md means Claude sessions never see AGENTS.md's rules; report it.
 
+Also run `vstack audit --workspace <repo>` and `vstack recommend --workspace <repo>`. Both are
+read-only and run nothing from the repo. Take their layers, `unknowns` and ranked gaps as input,
+and propose only the smallest policy the repo's risk needs. Don't turn on hooks or strict mode
+because a gap was listed.
+
 Draft every file below from what you found. Prefer **pointing at** an existing doc over copying it: a
 copy goes stale; a pointer stays true.
 

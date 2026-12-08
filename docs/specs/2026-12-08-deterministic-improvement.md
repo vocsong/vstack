@@ -1,6 +1,6 @@
 # Deterministic engineering and continuous improvement
 
-Status: proposed · 2026-12-08 · split out of the Vocs Ecosystem master specification v0.3.0 (its
+Status: VS0 to VS3 implemented (sections 14 and 15) · proposed 2026-12-08 · split out of the Vocs Ecosystem master specification v0.3.0 (its
 Appendix V) and checked against vstack 0.3.0 at `b5cb3bf` · amendments in
 [section 12](#12-review-amendments), plan in [section 13](#13-implementation-plan) · tracked in
 [vstack · Issue 30](https://github.com/vocsong/vstack/issues/30)
@@ -239,7 +239,94 @@ Paths below are proposed ownership boundaries, not existing files.
 Ready first: DI1. Then DI2, then DI3. DI4's schema can start as soon as DI1 is done; its ingest half
 waits for a producer. Stages VS4 and VS5 get their own slices when DI3 has shipped.
 
-- [ ] DI1 Baseline
-- [ ] DI2 `vstack audit` and `vstack recommend`
-- [ ] DI3 Control records and `vstack ratchet`
-- [ ] DI4 Shared evaluation record and `vstack eval` ingest
+- [x] DI1 Baseline — [section 14](#14-baseline-vs0)
+- [x] DI2 `vstack audit` and `vstack recommend` — [section 15](#15-as-built-vs1-to-vs3)
+- [x] DI3 Control records and `vstack ratchet` — [section 15](#15-as-built-vs1-to-vs3)
+- [x] DI4 Shared evaluation record and `vstack eval` ingest — schema and ingest done; ingesting a real
+  CE3 manifest waits for that producer ([VocsCode · Issue 942](https://github.com/vocsong/VocsCode/issues/942))
+
+## 14. Baseline (VS0)
+
+Pinned at `078fb77da2e8e194e6e2224e6ff135c285212022` (vstack 0.3.0, `main` on 9 December 2026).
+
+**VS-T01 at that revision**, in a clean detached checkout on Windows 11 with Node 22.23.5:
+`npm run check` exit 0 (55 modules), `npm run demo` exit 0, `node --test` exit 0 with 477 tests,
+477 pass, 0 fail, 0 skipped, 0 todo. The checkout was still clean afterwards. No Vocs Code,
+Docker, cloud or model was used.
+
+| Surface | At the pinned revision |
+| --- | --- |
+| CLI commands | `plan`, `verify`, `gate`, `attest`, `replay`, `onboard` (`cli/vstack.mjs`); exit codes 0 `PASS` to 6 `PASS_WITH_EXCEPTIONS` (`src/exit.mjs`) |
+| Playbooks | `housekeep`, `varchitect`, `vbugfix`, `vcore`, `vfeature`, `vformal`, `vgrill`, `vmerge`, `vredesign`, `vrefactor`, `vretro`, `vreview`, `vsetup`, `vslice`, `vspec`, `vstack`, `vstack-install`, `vverify` |
+| Schemas | `policy`, `task`, `attestation`, `report` (all version 2) |
+| Policy fields | `version`, `protected`, `rules`, `fallback`, `checks`, `keys`, `independence`. A check has `id`, `kinds`, `level`, `controls`, `source`, `argv`, `timeoutMs`, `report`, `minTests`, `inputs`, `needs`, `attestedBy`, `procedure`, `waivable`, `links`, `inventory`, `description`, `rationale`. A rule has `id`, `level`, `require`, `approvals`, `ci`, `paths`, `description`, `rationale`. Check kinds include `formal`. |
+| Hooks and adapters | `src/hooks/pre-push.mjs`, `src/hooks/claude-stop.mjs`, `src/hooks/pi-extension.mjs` with `src/hooks/guard.mjs`; the stdio MCP server (`plan`, `verify`, `gate`, `status`, `report`); the onboarding workflow controller. All are installed per project by onboarding; none is on by default. |
+| Evidence | Signed reports and attestations, carry records (`src/carry.mjs`), check fingerprints (`src/fingerprint.mjs`), the passing-test inventory (`src/inventory.mjs`), replay, and the learning loop's run history (`src/history/`). |
+| Control catalogue | `standards/controls.json`: the 217 AEVF v1.0 control IDs a check may cite in `controls`. |
+
+Overlaps with this specification, named so nothing is built twice:
+
+1. **"Control" already means an AEVF v1.0 catalogue ID** (`standards/controls.json`, the check's
+   `controls` field). A control record here is a different thing: a repository-specific constraint
+   with an owner and a lifecycle. Records use `C-` IDs, which the catalogue never uses, and live
+   under `.vstack/controls/`.
+2. **Fingerprints.** `src/fingerprint.mjs` digests a check's definition and inputs for carry. A
+   ratchet finding's fingerprint is a separate function in `src/ratchet/baseline.mjs`.
+3. **Inventory** (A04). `src/inventory.mjs` keeps its name. The audit never calls it.
+4. **Baseline.** `inventory: "baseline"` on a check compares passing tests against the base. A
+   ratchet baseline is an approved findings file. Both read the base, never the candidate.
+5. **Discovery.** `src/onboard/discover.mjs` reads the working tree to write a policy. The audit
+   reads Git objects at a pinned commit and writes nothing; neither calls the other.
+6. **Protected paths.** This repository's policy protects `.vstack/**`. The onboarding presets
+   do not: they add a `verification-policy` rule that raises `.vstack/**` to V2 (V3 with a
+   `policy-owner` approval under `strict`), with `protected: []`. Control records and ratchet
+   baselines therefore need no new policy field. The ratchet and `controls diff` refuse candidate
+   edits to their own records whatever the policy says, and `vstack recommend` suggests
+   protecting `.vstack/**` where a policy does not (`R-PROTECT-CONTROLS`).
+7. **`vretro`, `vformal`, `vsetup`, `vmerge`** (A03). `vretro` already proposes ratchets; its
+   proposals become observation and control records. `vformal` keeps authoring L3 checks.
+8. **Replay.** `vstack replay` already proves red on base and green on candidate for a test. A
+   control enforced by a check or replay is proved there; `vstack controls prove` covers ratchet
+   controls only.
+
+## 15. As built (VS1 to VS3)
+
+Implemented in the pull request that closes [vstack · Issue 30](https://github.com/vocsong/vstack/issues/30).
+Operator documentation is [docs/improvement.md](../improvement.md).
+
+| Piece | Where | Acceptance |
+| --- | --- | --- |
+| `vstack audit` | `src/commands/audit.mjs`, `src/audit/audit.mjs`, `src/audit/tree.mjs`, `schemas/audit.schema.json`; synthetic repositories are built by the tests, not stored under `test/fixtures/audit/` | VS-T02 in `test/audit.test.mjs` |
+| `vstack recommend`, observation record | `src/commands/recommend.mjs`, `src/audit/recommend.mjs`, `schemas/observation.schema.json` | VS-T03 in `test/audit.test.mjs` |
+| Control record, `vstack controls list`, `diff`, `prove` | `schemas/control.schema.json`, `src/controls/registry.mjs`, `src/commands/controls.mjs` | VS-T03, VS-T04, VS-T07 in `test/audit.test.mjs`, `test/controls.test.mjs`, `test/ratchet.test.mjs` |
+| `vstack ratchet`, baseline, findings and report | `schemas/ratchet-*.schema.json`, `src/ratchet/baseline.mjs`, `src/ratchet/compare.mjs`, `src/commands/ratchet.mjs` | VS-T05 to VS-T07 in `test/ratchet.test.mjs` |
+| Static-budget port (A09) | `src/ratchet/static-budget.mjs`, `vstack ratchet adapt`, fixture `test/fixtures/ratchet/static-budget.json` | `test/ratchet.test.mjs` |
+| Evaluation record, `vstack eval` | `schemas/eval-run.schema.json`, `src/eval/ingest.mjs`, `src/commands/eval.mjs` | VS-T08, VS-T14 in `test/eval.test.mjs` |
+
+Decisions taken while building, within the settled scope:
+
+- **The audit reads one commit, not the working tree.** That makes it byte-reproducible and makes
+  running a discovered script impossible rather than merely avoided.
+- **Only the trusted tree's records count.** `controls diff` reports every effective state from
+  the base and lists candidate changes for protected review. A candidate can add a control in
+  `observed`, `triaged` or `proposed`. Any change to a control past `proposed` (even one that
+  keeps its state), any skipped lifecycle step, an unchanged version or a deletion is a policy
+  violation (exit 4). An approval must name someone other than
+  the proposer.
+- **Fingerprints** hash rule, rule version, path and semantic identity (a metric, symbol or
+  dependency edge), never the line or the count. A finding at a new path counts as moved only
+  when Git pairs the paths as a rename between base and candidate.
+- **The ratchet blocks rather than guesses** when the baseline is missing or invalid, when the
+  scanner, its configuration digest or a rule version differs from the baseline, when a baselined
+  rule is not reported, when the findings are for another revision, or when the candidate touches
+  `.vstack/ratchets/**` or the baseline's `protectedInputs`.
+- **Exceptions expire against the candidate's committer date in UTC,** so the same pair of
+  commits always gives the same answer.
+- **The static-budget port** maps each `(file, metric)` ceiling to one finding and keeps the
+  implicit zero for files that are not listed. Global ceilings are not separate findings, since
+  only a per-file rise can raise a total. Vocs Code can keep its own script until it switches to
+  `vstack ratchet adapt` and `vstack ratchet` in its CI.
+- **`vstack eval` only ingests.** It refuses a comparison whose profiles differ in more than the
+  variable under test, one graded by the system under test, one with live calls but no route,
+  approval and budget, and one with missing or duplicate trials. Runs are never pooled, and
+  `promotion` is always `none`.
