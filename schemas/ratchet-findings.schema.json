@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/vocsong/vstack/schemas/ratchet-findings.schema.json",
+  "title": "vstack ratchet findings",
+  "description": "Normalized scanner output for one candidate revision. Produced by a trusted runner from the protected scanner; vstack ratchet only compares it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "ratchet",
+    "revision",
+    "scanner",
+    "rules",
+    "findings"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "ratchet": {
+      "$ref": "#/$defs/name"
+    },
+    "revision": {
+      "$ref": "#/$defs/oid"
+    },
+    "scanner": {
+      "$ref": "#/$defs/scanner"
+    },
+    "configSha256": {
+      "$ref": "#/$defs/hex"
+    },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/name"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,119}$"
+    },
+    "hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "oid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}(?:[0-9a-f]{24})?$"
+    },
+    "severity": {
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ]
+    },
+    "scanner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        }
+      }
+    },
+    "path": {
+      "type": "string",
+      "format": "aevf-literal-path"
+    },
+    "identity": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rule",
+        "path",
+        "identity",
+        "severity",
+        "count"
+      ],
+      "properties": {
+        "rule": {
+          "$ref": "#/$defs/name"
+        },
+        "path": {
+          "$ref": "#/$defs/path"
+        },
+        "identity": {
+          "$ref": "#/$defs/identity"
+        },
+        "severity": {
+          "$ref": "#/$defs/severity"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000000
+        }
+      }
+    }
+  }
+}

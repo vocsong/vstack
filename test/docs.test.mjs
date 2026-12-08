@@ -102,7 +102,9 @@ test('fenced CLI examples only use flags accepted by their command and type', ()
     ([, type, fields]) => [type, literals(fields)]));
   const replay = [...array(replaySource, 'common'), ...array(replaySource, 'local')];
   const onboard = [...array(onboardSource, 'stringOpts'), ...array(onboardSource, 'boolOpts')];
-  const commands = new Map(Object.entries({ plan: common, verify, gate, attest, replay, onboard }));
+  const improvement = Object.fromEntries(['audit', 'recommend', 'controls', 'ratchet', 'eval'].map(name =>
+    [name, array(read(`src/commands/${name}.mjs`), 'stringOpts')]));
+  const commands = new Map(Object.entries({ plan: common, verify, gate, attest, replay, onboard, ...improvement }));
   const rootFlags = ['help', 'version'].filter(flag => read('cli/vstack.mjs').includes(`'--${flag}'`));
 
   const seen = new Set();
@@ -132,6 +134,7 @@ test('fenced CLI examples only use flags accepted by their command and type', ()
     }
   }
   assert.ok(seen.has('replay'), 'No replay example exercised CLI flag validation');
+  for (const op of Object.keys(improvement)) assert.ok(seen.has(op), `No ${op} example exercised CLI flag validation`);
 });
 
 test('CLI help scopes optional task pins to the advisory starter', () => {

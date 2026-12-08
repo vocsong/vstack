@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { ingestRun, ingestRuns } from '../src/eval/ingest.mjs';
+
+const cliPath = fileURLToPath(new URL('../cli/vstack.mjs', import.meta.url));
+const ref = c => `sha256:${c.repeat(64)}`;
+const pins = (extra = {}) => ({ harness: 'pi@1.4.0', adapterVersion: '1', modelRoute: 'scripted', reasoning: 'none', contextProfile: 'default@1',
+  tools: 'read,grep', permissionProfile: 'read-only', skillRevision: 'vfeature@abc123', ruleRevision: 'rules@1', controlRevision: 'controls@1', ...extra });
+
+/** Two tasks, three trials each, per profile. Statuses come from a per-profile list in trial order. */
+function run({ kind = 'skill', candidatePins = { skillRevision: 'vfeature@def456' }, statuses, usage = () => undefined, ...extra } = {}) {
+  const outcome = statuses ?? { base: ['passed', 'failed', 'passed', 'passed', 'blocked', 'passed'], cand: ['passed', 'passed', 'passed', 'passed', 'unsupported', 'passed'] };
+  const trials = [];
+  for (const profile of ['base', 'cand']) {
+    let i = 0;
+    for (const task of ['t-plan', 't-fix']) {
+      for (let trial = 1; trial <= 3; trial++) {
+        const status = outcome[profile][i++];
+        const u = usage(profile, task, trial);
+        trials.push({ task, profile, trial, status, ...(status === 'failed' ? { category: 'scope-violation' } : {}), ...(u ? { usage: u } : {}) });
+      }
+    }
+  }
+  return {
+    schemaVersion: 1, id: `run-${kind}`, producer: { name: 'vstack-fixture', version: '1' },
+    suite: { id: 'engineering-tasks', version: '2026.12', digest: ref('a'), heldOut: true },
+    variable: { kind, name: kind === 'skill' ? 'vfeature' : 'context profile' },
+    grader: { id: 'repo-tests', version: '1', digest: ref('b'), kind: 'deterministic', independent: true },
+    environment: { isolation: 'native', snapshot: 'f'.repeat(40), fixturesDigest: ref('c') },
+    live: { calls: false },
+    plan: { trialsPerTask: 3, tasks: 2, successThreshold: 0.8 },
+    profiles: [{ id: 'base', role: 'baseline', pins: pins() }, { id: 'cand', role: 'candidate', pins: pins(candidatePins) }],
+    trials,
+    ...extra,
+  };
+}
+const codes = result => result.reasons.map(r => r.code);
+
+test('VS-T08: a pinned, repeated, independently graded comparison is ingested with outcomes kept apart', () => {
+  const result = ingestRun(run({ usage: (profile, task) => task === 't-plan' ? { inputTokens: profile === 'base' ? 1000 : 800, modelCalls: 2 } : undefined }));
+  assert.equal(result.outcome, 'ACCEPTED', JSON.stringify(result.reasons));
+  const [base, cand] = result.profiles;
+  assert.deepEqual([base.passed, base.failed, base.blocked, base.unsupported, base.graded], [4, 1, 1, 0, 5]);
+  assert.equal(base.passRate, 0.8);
+  assert.equal(base.meetsThreshold, true);
+  assert.deepEqual([cand.passed, cand.unsupported, cand.graded, cand.passRate], [5, 1, 5, 1]);
+  assert.deepEqual(base.failureCategories, [{ category: 'scope-violation', trials: 1 }]);
+  // Usage is reported where measured and counted as unavailable elsewhere; nothing is estimated.
+  assert.deepEqual(base.usage.inputTokens, { measured: 3, unavailable: 3, min: 1000, median: 1000, max: 1000 });
+  assert.deepEqual(base.usage.outputTokens, { measured: 0, unavailable: 6 });
+  assert.equal(result.comparison.pin, 'skillRevision');
+  assert.ok(Math.abs(result.comparison.passRateDelta - 0.2) < 1e-9);
+  assert.deepEqual(result.comparison.perTask.map(t => [t.task, t.baseline.passed, t.candidate.passed]), [['t-fix', 2, 2], ['t-plan', 2, 3]]);
+
+  const blocked = [
+    [run({ candidatePins: { skillRevision: 'vfeature@def456', modelRoute: 'other' } }), 'CONFOUNDED_COMPARISON'],
+    [run({ candidatePins: {} }), 'NO_VARIABLE_CHANGE'],
+    [run({ grader: { id: 'self', version: '1', digest: ref('b'), kind: 'model', independent: false } }), 'GRADER_NOT_INDEPENDENT'],
+    [run({ live: { calls: true, route: 'anthropic/claude-sonnet-5-5' } }), 'UNAUTHORIZED_LIVE_RUN'],
+    [run({ plan: { trialsPerTask: 3, tasks: 3 } }), 'INCOMPLETE_RUN'],
+  ];
+  for (const [record, code] of blocked) {
+    const out = ingestRun(record);
+    assert.equal(out.outcome, 'BLOCKED', code);
+    assert.ok(codes(out).includes(code), `${code}: ${JSON.stringify(out.reasons)}`);
+  }
+  const dropped = run();
+  dropped.trials = dropped.trials.filter(t => !(t.profile === 'cand' && t.task === 't-fix' && t.trial === 2));
+  assert.ok(codes(ingestRun(dropped)).includes('INCOMPLETE_RUN'), 'a failed trial cannot be dropped');
+  const doubled = run();
+  doubled.trials.push(doubled.trials[0]);
+  assert.ok(codes(ingestRun(doubled)).includes('DUPLICATE_TRIAL'));
+  const mismatched = run();
+  for (const t of mismatched.trials) if (t.profile === 'cand' && t.task === 't-fix') t.task = 't-other';
+  assert.ok(codes(ingestRun(mismatched)).includes('UNMATCHED_TASKS'));
+  assert.equal(ingestRun(run({ live: { calls: true, route: 'anthropic/claude-sonnet-5-5', approvalRef: 'owner cap 2026-12-08', budget: { limit: 5, unit: 'usd' } } })).outcome, 'ACCEPTED');
+  assert.equal(ingestRun({ ...run(), extra: true }).outcome, 'BLOCKED');
+  const single = run();
+  single.profiles = [single.profiles[0]];
+  single.trials = single.trials.filter(t => t.profile === 'base');
+  const baselineOnly = ingestRun(single);
+  assert.equal(baselineOnly.outcome, 'ACCEPTED', 'a baseline manifest alone is a valid record');
+  assert.equal(baselineOnly.comparison, null);
+});
+
+test('VS-T14: context-profile and skill runs stay separate, are counted once and promote nothing', t => {
+  const context = run({ kind: 'context-profile', candidatePins: { contextProfile: 'trimmed@2' }, producer: { name: 'vocs-code/benchmark-context', version: '0.1.0' } });
+  const skill = run();
+  const result = ingestRuns([{ record: context, where: 'context.json', sha256: 'x' }, { record: skill, where: 'skill.json', sha256: 'y' }]);
+  assert.equal(result.outcome, 'ACCEPTED');
+  assert.equal(result.promotion, 'none');
+  assert.deepEqual(result.runs.map(r => [r.variable.kind, r.comparison.pin]), [['context-profile', 'contextProfile'], ['skill', 'skillRevision']]);
+  const confounded = ingestRun(run({ kind: 'context-profile', candidatePins: { contextProfile: 'trimmed@2', skillRevision: 'vfeature@def456' } }));
+  assert.ok(codes(confounded).includes('CONFOUNDED_COMPARISON'), 'a context run that also changes the skill cannot attribute the effect');
+  const twice = ingestRuns([{ record: skill, where: 'a.json' }, { record: skill, where: 'b.json' }]);
+  assert.equal(twice.outcome, 'BLOCKED');
+  assert.deepEqual(codes(twice), ['DUPLICATE_RUN']);
+
+  const dir = mkdtempSync(join(tmpdir(), 'vstack-eval-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const a = join(dir, 'context.json'), b = join(dir, 'skill.json');
+  writeFileSync(a, JSON.stringify(context));
+  writeFileSync(b, JSON.stringify(skill));
+  const cli = (...args) => spawnSync(process.execPath, [cliPath, 'eval', ...args], { encoding: 'utf8' });
+  const ok = cli('--run', a, '--run', b);
+  assert.equal(ok.status, 0, ok.stdout);
+  const json = JSON.parse(ok.stdout);
+  assert.match(json.runs[0].sha256, /^[0-9a-f]{64}$/);
+  assert.equal(json.kind, 'eval');
+  assert.equal(cli('--run', a, '--run', a).status, 2);
+  assert.equal(cli().status, 2);
+});

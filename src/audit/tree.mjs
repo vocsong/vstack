@@ -1,0 +1,66 @@
+import { assertCommit, git, listTree, readBlob } from '../git.mjs';
+
+const maxBytes = 256 * 1024;
+
+/** Resolve a revision argument (default HEAD) to a full commit ID without reading the worktree. */
+export function resolveCommit(cwd, revision = 'HEAD') {
+  if (typeof revision !== 'string' || !/^[0-9A-Za-z][0-9A-Za-z_./^~-]{0,199}$/.test(revision) || revision.includes('..')) {
+    throw new Error('revision must be a commit ID or simple ref');
+  }
+  const id = git(cwd, 'rev-parse', '--verify', '--end-of-options', `${revision}^{commit}`).toString('utf8').trim();
+  assertCommit(id);
+  return id;
+}
+
+/**
+ * A read-only view of one commit's tree. Only Git objects are read: no worktree file, script or
+ * hook is opened or executed, so the same commit always yields the same view.
+ */
+export function openTree(cwd, revision) {
+  const commit = resolveCommit(cwd, revision);
+  const tree = git(cwd, 'rev-parse', '--verify', `${commit}^{tree}`).toString('utf8').trim();
+  const files = listTree(cwd, commit).map(({ path }) => path).sort();
+  const present = new Set(files);
+  return {
+    commit,
+    tree,
+    files,
+    has: path => present.has(path),
+    /** Bytes of a regular file, or null when absent, too large, a link or unreadable. */
+    read(path) {
+      if (!present.has(path)) return null;
+      try {
+        const entry = readBlob(cwd, commit, path);
+        return entry && entry.bytes.length <= maxBytes ? entry.bytes : null;
+      } catch { return null; }
+    },
+    text(path) {
+      const bytes = this.read(path);
+      if (!bytes) return null;
+      try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch { return null; }
+    },
+    json(path) {
+      const text = this.text(path);
+      if (text === null) return { value: null, error: this.has(path) ? 'unreadable or over 256 KiB' : 'missing' };
+      try { return { value: JSON.parse(text), error: null }; } catch { return { value: null, error: 'invalid JSON' }; }
+    },
+  };
+}
+
+/** Paths changed between two commits, with renames paired (old → new). */
+export function changedPaths(cwd, base, candidate) {
+  assertCommit(base);
+  assertCommit(candidate);
+  const raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+    .decode(git(cwd, 'diff', '-M', '--name-status', '-z', base, candidate, '--')).split('\0');
+  const paths = new Set(), renames = new Map();
+  for (let i = 0; i < raw.length && raw[i];) {
+    const status = raw[i++];
+    if (status.startsWith('R') || status.startsWith('C')) {
+      const from = raw[i++], to = raw[i++];
+      paths.add(to);
+      if (status.startsWith('R')) { paths.add(from); renames.set(from, to); }
+    } else paths.add(raw[i++]);
+  }
+  return { paths: [...paths].sort(), renames };
+}

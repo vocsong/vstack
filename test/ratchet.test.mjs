@@ -1,0 +1,293 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import reportSchema from '../schemas/ratchet-report.schema.json' with { type: 'json' };
+import { validateShape } from '../src/policy.mjs';
+import { fingerprint, validateBaseline } from '../src/ratchet/baseline.mjs';
+import { baselineFromBudget, findingsFromMeasurement } from '../src/ratchet/static-budget.mjs';
+
+const cliPath = fileURLToPath(new URL('../cli/vstack.mjs', import.meta.url));
+const staticBudget = JSON.parse(readFileSync(new URL('./fixtures/ratchet/static-budget.json', import.meta.url), 'utf8'));
+
+/** A throwaway Git repository plus a sibling directory for external inputs. */
+function repo(t) {
+  const root = mkdtempSync(join(tmpdir(), 'vstack-ratchet-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cwd = join(root, 'repo'), outside = join(root, 'outside');
+  mkdirSync(cwd);
+  mkdirSync(outside);
+  const git = (args, env = {}) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } }).trim();
+  git(['init', '-qb', 'main']);
+  for (const [k, v] of [['user.name', 'Fixture'], ['user.email', 'fixture@example.invalid'], ['core.autocrlf', 'false'], ['commit.gpgSign', 'false']]) git(['config', k, v]);
+  const write = files => {
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(cwd, path)), { recursive: true });
+      writeFileSync(join(cwd, path), typeof content === 'string' ? content : JSON.stringify(content, null, 2));
+    }
+  };
+  const commit = (message = 'commit', date = '2026-12-01T00:00:00Z') => {
+    git(['add', '-A']);
+    git(['commit', '-qm', message, '--allow-empty'], { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+    return git(['rev-parse', 'HEAD']);
+  };
+  const checkout = rev => git(['checkout', '-q', rev]);
+  let n = 0;
+  const file = value => {
+    const path = join(outside, `input-${n++}.json`);
+    writeFileSync(path, typeof value === 'string' ? value : JSON.stringify(value));
+    return path;
+  };
+  const cli = (...args) => {
+    const r = spawnSync(process.execPath, [cliPath, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    let json = null;
+    try { json = JSON.parse(r.stdout); } catch { /* not JSON */ }
+    return { code: r.status, out: r.stdout, json };
+  };
+  const ratchet = (base, candidate, findings, ...extra) =>
+    cli('ratchet', '--workspace', cwd, '--base', base, '--candidate', candidate, '--ratchet', 'deps', '--findings', file(findings), ...extra);
+  return { cwd, git, write, commit, checkout, file, cli, ratchet };
+}
+
+const scanner = { name: 'edge-scan', version: '1.0.0' };
+const configSha256 = 'c'.repeat(64);
+const rules = [{ id: 'unsafe-edge', version: 1, ratchetable: true }, { id: 'secret', version: 1, ratchetable: false }];
+const edge = (path, identity, count = 1, severity = 'medium') => ({ rule: 'unsafe-edge', path, identity, severity, count });
+const legacy = [edge('src/a.js', 'a->db'), edge('src/a.js', 'a->fs'), edge('src/b.js', 'b->db'), edge('src/c.js', 'c->net', 3), edge('src/d.js', 'd->db'), edge('src/e.js', 'e->db')];
+const baseline = (extra = {}) => ({ schemaVersion: 1, id: 'deps', version: 1, scanner, configSha256, rules,
+  protectedInputs: ['tools/scan/**'], exceptions: [], findings: legacy, ...extra });
+const findings = (revision, list, extra = {}) => ({ schemaVersion: 1, ratchet: 'deps', revision, scanner, configSha256,
+  rules: rules.map(({ id, version }) => ({ id, version })), findings: list, ...extra });
+const fp = (path, identity, rule = 'unsafe-edge') => fingerprint({ rule, ruleVersion: 1, path, identity });
+
+function legacyRepo(t, extra) {
+  const r = repo(t);
+  r.write({ '.vstack/ratchets/deps.json': baseline(extra), 'tools/scan/config.json': '{}',
+    ...Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map(x => [`src/${x}.js`, `// module ${x}\n${'x'.repeat(200)}\n`])) });
+  const base = r.commit('baseline');
+  r.write({ 'src/f.js': '// new\n' });
+  const candidate = r.commit('candidate');
+  return { r, base, candidate };
+}
+
+test('VS-T05: removals pass, a new violation fails despite a falling count, severity increases fail', t => {
+  const { r, base, candidate } = legacyRepo(t);
+  const unchanged = r.ratchet(base, candidate, findings(candidate, legacy));
+  assert.equal(unchanged.code, 0, unchanged.out);
+  assert.deepEqual(validateShape(unchanged.json, reportSchema, 'ratchet-report', { legacyVersion: false }), []);
+  assert.equal(unchanged.json.summary.unchanged, 6);
+  assert.deepEqual(unchanged.json.binding, { base, candidate, evaluatedAt: '2026-12-01T00:00:00.000Z' });
+  assert.match(unchanged.json.baseline.sha256, /^[0-9a-f]{64}$/);
+
+  const removed = r.ratchet(base, candidate, findings(candidate, legacy.slice(2)));
+  assert.equal(removed.code, 0);
+  assert.equal(removed.json.outcome, 'PASS');
+  assert.equal(removed.json.summary.removed, 2);
+
+  const traded = r.ratchet(base, candidate, findings(candidate, [...legacy.slice(2), edge('src/f.js', 'f->db')]));
+  assert.equal(traded.code, 1, 'five findings instead of six still fails: one is new');
+  assert.equal(traded.json.outcome, 'FAIL');
+  assert.deepEqual(traded.json.findings.filter(f => f.outcome === 'new').map(f => [f.path, f.identity, f.fingerprint]), [['src/f.js', 'f->db', fp('src/f.js', 'f->db')]]);
+  assert.ok(traded.json.reasons.some(x => x.code === 'NEW_VIOLATION'));
+
+  const reduced = r.ratchet(base, candidate, findings(candidate, [...legacy.slice(0, 3), edge('src/c.js', 'c->net', 2), ...legacy.slice(4)]));
+  assert.equal(reduced.code, 0);
+  assert.equal(reduced.json.summary.reduced, 1);
+  const grown = r.ratchet(base, candidate, findings(candidate, [...legacy.slice(0, 3), edge('src/c.js', 'c->net', 4), ...legacy.slice(4)]));
+  assert.equal(grown.code, 1);
+  assert.equal(grown.json.summary.worsened, 1);
+  const severe = r.ratchet(base, candidate, findings(candidate, [edge('src/a.js', 'a->db', 1, 'high'), ...legacy.slice(1)]));
+  assert.equal(severe.code, 1);
+  assert.deepEqual(severe.json.findings.find(f => f.outcome === 'worsened').candidate, { count: 1, severity: 'high' });
+  // Repeated identities fold into one count, so splitting a finding cannot hide growth.
+  const split = r.ratchet(base, candidate, findings(candidate, [...legacy, edge('src/a.js', 'a->db')]));
+  assert.equal(split.code, 1);
+  assert.deepEqual(split.json.findings.find(f => f.outcome === 'worsened').candidate, { count: 2, severity: 'medium' });
+});
+
+test('VS-T05 and VS-T07: the candidate cannot edit the baseline or scanner inputs it is judged by', t => {
+  const { r, base } = legacyRepo(t);
+  const extra = edge('src/f.js', 'f->db');
+  r.write({ '.vstack/ratchets/deps.json': baseline({ findings: [...legacy, extra] }) });
+  const relaxed = r.commit('relax baseline');
+  const out = r.ratchet(base, relaxed, findings(relaxed, [...legacy, extra]));
+  assert.equal(out.code, 2);
+  assert.equal(out.json.outcome, 'BLOCKED');
+  assert.deepEqual(out.json.reasons.map(x => x.code), ['PROTECTED_INPUT_CHANGED']);
+
+  r.checkout(base);
+  r.write({ 'tools/scan/config.json': '{"ignore":["src/f.js"]}' });
+  const scannerEdit = r.commit('weaken scanner');
+  assert.deepEqual(r.ratchet(base, scannerEdit, findings(scannerEdit, legacy)).json.reasons.map(x => x.code), ['PROTECTED_INPUT_CHANGED']);
+  r.write({ '.vstack/ratchets/other.json': '{}' });
+  const sibling = r.commit('add ratchet');
+  assert.equal(r.ratchet(base, sibling, findings(sibling, legacy)).code, 2, 'adding a baseline is a protected change too');
+});
+
+test('VS-T06: moves are detected only through renames; scanner, rule or config drift and missing evidence block', t => {
+  const { r, base, candidate } = legacyRepo(t);
+  r.git(['mv', 'src/a.js', 'src/moved.js']);
+  const moved = r.commit('rename a');
+  const atNewPath = legacy.map(f => f.path === 'src/a.js' ? { ...f, path: 'src/moved.js' } : f);
+  const ok = r.ratchet(base, moved, findings(moved, atNewPath));
+  assert.equal(ok.code, 0, ok.out);
+  assert.deepEqual(ok.json.findings.filter(f => f.outcome === 'moved').map(f => [f.movedFrom, f.path]), [['src/a.js', 'src/moved.js'], ['src/a.js', 'src/moved.js']]);
+  const movedAndGrown = r.ratchet(base, moved, findings(moved, atNewPath.map(f => f.identity === 'a->db' ? { ...f, count: 2 } : f)));
+  assert.equal(movedAndGrown.code, 1);
+  assert.equal(movedAndGrown.json.findings.find(f => f.outcome === 'worsened').movedFrom, 'src/a.js');
+  // Same identity at an unrelated new path without a rename: new plus removed, never a silent transfer.
+  const relabelled = legacy.map(f => f.path === 'src/a.js' ? { ...f, path: 'src/f.js' } : f);
+  const noRename = r.ratchet(base, candidate, findings(candidate, relabelled));
+  assert.equal(noRename.code, 1);
+  assert.equal(noRename.json.summary.new, 2);
+  assert.equal(noRename.json.summary.removed, 2);
+
+  const blocked = (list, extra) => r.ratchet(base, candidate, findings(candidate, list, extra));
+  const cases = [
+    [blocked(legacy, { scanner: { name: 'edge-scan', version: '2.0.0' } }), 'SCANNER_CHANGED'],
+    [blocked(legacy, { configSha256: 'd'.repeat(64) }), 'CONFIG_CHANGED'],
+    [blocked(legacy, { rules: [{ id: 'unsafe-edge', version: 2 }, { id: 'secret', version: 1 }] }), 'RULE_VERSION_CHANGED'],
+    [blocked([], { rules: [{ id: 'secret', version: 1 }] }), 'RULE_NOT_REPORTED'],
+    [blocked(legacy, { rules: [...rules.map(({ id, version }) => ({ id, version })), { id: 'novel', version: 1 }] }), 'UNKNOWN_RULE'],
+    [blocked(legacy, { revision: base }), 'REVISION_MISMATCH'],
+    [blocked(legacy, { ratchet: 'other' }), 'RATCHET_MISMATCH'],
+    [blocked(legacy, { findings: [{ rule: 'unsafe-edge', path: 'src/a.js' }] }), 'INVALID_RATCHET_FINDINGS'],
+    [r.ratchet(base, candidate, findings(candidate, legacy), '--findings-sha256', 'e'.repeat(64)), 'FINDINGS_DIGEST_MISMATCH'],
+    [r.ratchet(candidate, base, findings(base, legacy)), 'BASE_NOT_ANCESTOR'],
+  ];
+  for (const [out, code] of cases) {
+    assert.equal(out.code, 2, `${code}: ${out.out}`);
+    assert.equal(out.json.outcome, 'BLOCKED');
+    assert.ok(out.json.reasons.some(x => x.code === code), `${code}: ${out.out}`);
+    assert.deepEqual(out.json.findings, [], 'a blocked comparison clears nothing');
+  }
+  const empty = repo(t);
+  empty.write({ 'x.txt': '1' });
+  const b = empty.commit();
+  empty.write({ 'x.txt': '2' });
+  const c = empty.commit();
+  assert.deepEqual(empty.ratchet(b, c, findings(c, legacy)).json.reasons.map(x => x.code), ['BASELINE_MISSING']);
+  empty.write({ 'inside.json': JSON.stringify(findings(c, legacy)) });
+  assert.equal(empty.cli('ratchet', '--workspace', empty.cwd, '--base', b, '--candidate', c, '--ratchet', 'deps', '--findings', join(empty.cwd, 'inside.json')).code, 2);
+});
+
+test('non-ratchetable rules always fail; exceptions need an owner, a scope and an unexpired date', t => {
+  const secret = { rule: 'secret', path: 'src/b.js', identity: 'api-key', severity: 'critical', count: 1 };
+  const { r, base, candidate } = legacyRepo(t, {
+    findings: [...legacy, secret],
+    exceptions: [{ fingerprint: fp('src/f.js', 'f->db'), owner: 'platform-team', justification: 'migration in flight', expires: '2026-12-31', maxCount: 1 }],
+  });
+  const forbidden = r.ratchet(base, candidate, findings(candidate, [...legacy, secret]));
+  assert.equal(forbidden.code, 1, 'debt in a non-ratchetable rule is never grandfathered');
+  assert.equal(forbidden.json.findings.find(f => f.rule === 'secret').outcome, 'forbidden');
+
+  const excepted = r.ratchet(base, candidate, findings(candidate, [...legacy, edge('src/f.js', 'f->db')]));
+  assert.equal(excepted.code, 6, excepted.out);
+  assert.equal(excepted.json.outcome, 'PASS_WITH_EXCEPTIONS');
+  assert.equal(excepted.json.findings.find(f => f.outcome === 'excepted').exception.owner, 'platform-team');
+  const exceeded = r.ratchet(base, candidate, findings(candidate, [...legacy, edge('src/f.js', 'f->db', 2)]));
+  assert.equal(exceeded.code, 1);
+  assert.ok(exceeded.json.reasons.some(x => x.code === 'EXCEPTION_EXCEEDED'));
+  r.write({ 'src/g.js': '' });
+  const late = r.commit('after expiry', '2027-01-02T00:00:00Z');
+  const expired = r.ratchet(base, late, findings(late, [...legacy, edge('src/f.js', 'f->db')]));
+  assert.equal(expired.code, 1);
+  assert.ok(expired.json.reasons.some(x => x.code === 'EXCEPTION_EXPIRED'));
+});
+
+test('VS-T04: a ratchet control is proved when its positive fixture passes and its negative fails at exact revisions', t => {
+  const r = repo(t);
+  const control = { schemaVersion: 1, id: 'C-NO-NEW-EDGES', version: 1, layer: 'static-analysis', intent: 'No new unsafe dependency edges',
+    scope: { paths: ['src/**'], risk: 'V2' }, enforcement: { adapter: 'ratchet', ratchetId: 'deps' }, evidence: { reproRefs: [] },
+    ownerRole: 'repository-maintainer', state: 'proposed', provenance: { proposedBy: 'vretro', observations: [] } };
+  r.write({ '.vstack/ratchets/deps.json': baseline(), '.vstack/controls/C-NO-NEW-EDGES.json': control, 'src/a.js': '' });
+  const base = r.commit('base');
+  r.write({ 'src/bad.js': 'import db' });
+  const bad = r.commit('negative');
+  r.checkout(base);
+  r.write({ 'src/a.js': '// fixed' });
+  const good = r.commit('positive');
+  const negative = r.file(findings(bad, [...legacy, edge('src/bad.js', 'bad->db')]));
+  const positive = r.file(findings(good, legacy.slice(1)));
+  const prove = (...args) => r.cli('controls', 'prove', '--workspace', r.cwd, '--base', base, '--control', 'C-NO-NEW-EDGES', ...args);
+
+  const proof = prove('--positive', positive, '--negative', negative);
+  assert.equal(proof.code, 0, proof.out);
+  assert.equal(proof.json.result, 'PROVEN');
+  assert.equal(proof.json.fixturesRecorded, false);
+  assert.deepEqual([proof.json.positive.revision, proof.json.positive.outcome, proof.json.negative.revision, proof.json.negative.outcome], [good, 'PASS', bad, 'FAIL']);
+  assert.deepEqual(proof.json.control, { id: 'C-NO-NEW-EDGES', version: 1, state: 'proposed', sha256: proof.json.control.sha256, path: '.vstack/controls/C-NO-NEW-EDGES.json' });
+  const swapped = prove('--positive', negative, '--negative', positive);
+  assert.equal(swapped.code, 1);
+  assert.equal(swapped.json.result, 'NOT_PROVEN');
+
+  // The owner records the digests and validates the control in a later trusted revision.
+  r.checkout(base);
+  r.write({ '.vstack/controls/C-NO-NEW-EDGES.json': { ...control, version: 2, state: 'validated',
+    evidence: { reproRefs: [proof.json.negative.ref], positiveFixtureRef: proof.json.positive.ref, negativeFixtureRef: proof.json.negative.ref } } });
+  const validated = r.commit('validate control');
+  const recorded = prove('--revision', validated, '--positive', positive, '--negative', negative);
+  assert.equal(recorded.code, 0, recorded.out);
+  assert.equal(recorded.json.fixturesRecorded, true);
+  assert.equal(recorded.json.control.version, 2);
+  const tampered = prove('--revision', validated, '--positive', r.file(findings(good, legacy.slice(2))), '--negative', negative);
+  assert.equal(tampered.code, 2);
+  assert.ok(tampered.json.reasons.some(x => x.code === 'FIXTURE_DIGEST_MISMATCH'));
+  assert.equal(r.cli('controls', 'prove', '--workspace', r.cwd, '--base', base, '--control', 'C-UNKNOWN',
+    '--positive', positive, '--negative', negative).json.reasons[0].code, 'CONTROL_MISSING');
+  assert.equal(r.cli('controls', 'prove', '--workspace', r.cwd, '--base', validated, '--revision', base, '--control', 'C-NO-NEW-EDGES',
+    '--positive', positive, '--negative', negative).json.reasons[0].code, 'BASE_NOT_ANCESTOR');
+});
+
+test('A09: Vocs Code static-budget fileCeilings port to a ratchet baseline that survives the real file', t => {
+  const opts = { scannerVersion: 'static-budget@a0af72a' };
+  const ported = baselineFromBudget(staticBudget, opts);
+  const expected = Object.values(staticBudget.fileCeilings).reduce((n, counts) => n + Object.values(counts).filter(c => c > 0).length, 0);
+  assert.equal(ported.findings.length, expected);
+  assert.deepEqual(validateBaseline(ported, { fileName: 'static-budget.json' }).errors, []);
+  assert.deepEqual(ported.rules.map(x => x.id), Object.keys(staticBudget.ceilings).map(m => `static-budget.${m}`));
+
+  const r = repo(t);
+  r.write({ '.vstack/ratchets/static-budget.json': ported, 'src/main/new.ts': '' });
+  const base = r.commit('port');
+  r.write({ 'src/main/new.ts': 'export {}' });
+  const candidate = r.commit('candidate');
+  // measure() reports every file in scope, zeros included.
+  const perFile = { ...structuredClone(staticBudget.fileCeilings), 'src/main/new.ts': Object.fromEntries(Object.keys(staticBudget.ceilings).map(m => [m, 0])) };
+  const run = measured => r.cli('ratchet', '--workspace', r.cwd, '--base', base, '--candidate', candidate, '--ratchet', 'static-budget',
+    '--findings', r.file(findingsFromMeasurement(staticBudget, { perFile: measured }, { ...opts, revision: candidate })));
+
+  const same = run(perFile);
+  assert.equal(same.code, 0, same.out);
+  assert.equal(same.json.summary.unchanged, expected);
+
+  const [down, up] = Object.entries(staticBudget.fileCeilings).filter(([, c]) => c.nonNull >= 3).map(([file]) => file);
+  assert.ok(down && up, 'fixture has two files with three or more nonNull assertions');
+  const traded = structuredClone(perFile);
+  traded[down].nonNull -= 2;
+  traded[up].nonNull += 1;
+  const tradedOut = run(traded);
+  assert.equal(tradedOut.code, 1, 'total nonNull fell by one, yet one file grew: fails, like comparePerFile');
+  assert.deepEqual([tradedOut.json.summary.reduced, tradedOut.json.summary.worsened], [1, 1]);
+  assert.equal(tradedOut.json.findings.find(f => f.outcome === 'worsened').path, up);
+  const fresh = structuredClone(perFile);
+  fresh['src/main/new.ts'].swallowedCatch = 1;
+  assert.deepEqual(run(fresh).json.findings.filter(f => f.outcome === 'new').map(f => [f.path, f.rule]), [['src/main/new.ts', 'static-budget.swallowedCatch']]);
+  const scopeChanged = r.cli('ratchet', '--workspace', r.cwd, '--base', base, '--candidate', candidate, '--ratchet', 'static-budget', '--findings',
+    r.file(findingsFromMeasurement({ ...staticBudget, scope: ['src'] }, { perFile }, { ...opts, revision: candidate })));
+  assert.deepEqual(scopeChanged.json.reasons.map(x => x.code), ['CONFIG_CHANGED'], 'narrowing the scanned scope cannot clear debt');
+
+  // The CLI adapter produces the same baseline and findings.
+  const budgetFile = r.file(staticBudget);
+  const adapted = r.cli('ratchet', 'adapt', '--adapter', 'static-budget', '--budget', budgetFile, '--scanner-version', opts.scannerVersion);
+  assert.equal(adapted.code, 0, adapted.out);
+  assert.deepEqual(adapted.json, ported);
+  const adaptedFindings = r.cli('ratchet', 'adapt', '--adapter', 'static-budget', '--budget', budgetFile, '--scanner-version', opts.scannerVersion,
+    '--measured', r.file({ perFile }), '--revision', candidate);
+  assert.deepEqual(adaptedFindings.json, findingsFromMeasurement(staticBudget, { perFile }, { ...opts, revision: candidate }));
+  assert.equal(r.cli('ratchet', 'adapt', '--adapter', 'eslint', '--budget', budgetFile, '--scanner-version', 'x').code, 2);
+  assert.equal(r.cli('ratchet', 'adapt', '--adapter', 'static-budget', '--budget', budgetFile, '--scanner-version', 'x', '--revision', candidate).code, 2);
+});

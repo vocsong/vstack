@@ -1,0 +1,206 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/vocsong/vstack/schemas/ratchet-report.schema.json",
+  "title": "vstack ratchet report",
+  "description": "Output of vstack ratchet: base and candidate binding, the approved baseline and scanner digests, and every finding by stable identity with its outcome. A null baseline, scanner or digest means it was unavailable; the outcome is then BLOCKED.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "kind",
+    "vstack",
+    "ratchet",
+    "binding",
+    "baseline",
+    "findingsSha256",
+    "scanner",
+    "configSha256",
+    "outcome",
+    "summary",
+    "findings",
+    "reasons"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "kind": {
+      "const": "ratchet"
+    },
+    "vstack": {
+      "type": "string"
+    },
+    "ratchet": {},
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "base",
+        "candidate",
+        "evaluatedAt"
+      ],
+      "properties": {
+        "base": {},
+        "candidate": {},
+        "evaluatedAt": {}
+      }
+    },
+    "baseline": {},
+    "findingsSha256": {},
+    "scanner": {},
+    "configSha256": {},
+    "outcome": {
+      "enum": [
+        "PASS",
+        "PASS_WITH_EXCEPTIONS",
+        "FAIL",
+        "BLOCKED"
+      ]
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unchanged",
+        "reduced",
+        "removed",
+        "moved",
+        "excepted",
+        "new",
+        "worsened",
+        "forbidden"
+      ],
+      "properties": {
+        "unchanged": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reduced": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "removed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "moved": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "excepted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "new": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "worsened": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "forbidden": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fingerprint",
+          "rule",
+          "path",
+          "identity",
+          "outcome",
+          "baseline",
+          "candidate"
+        ],
+        "properties": {
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "identity": {
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "unchanged",
+              "reduced",
+              "removed",
+              "moved",
+              "excepted",
+              "new",
+              "worsened",
+              "forbidden"
+            ]
+          },
+          "baseline": {},
+          "candidate": {},
+          "movedFrom": {
+            "type": "string"
+          },
+          "exception": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "reasons": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "code",
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "severity": {
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ]
+    },
+    "side": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "severity"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "severity": {
+          "$ref": "#/$defs/severity"
+        }
+      }
+    }
+  }
+}
