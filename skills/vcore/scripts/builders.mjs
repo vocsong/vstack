@@ -1232,7 +1232,7 @@ function resumeIdOf(log) {
 }
 
 if (process.argv[2] === '_supervise' && process.send) supervise();
-else if (process.argv[2] === '_identity' && process.argv.length === 4) {
+else if (process.argv[2] === '_identity' && process.argv.length === 4 && /^\d+$/.test(process.argv[3])) {
   // Internal: print a PID's start-time token, or nothing when no such process is running.
   // Lets the Pi watch extension tell a live builder from a reused PID without its own process code.
   try { process.stdout.write(processIdentity(Number(process.argv[3])) ?? ''); }

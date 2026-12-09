@@ -111,8 +111,9 @@ test('pi builder-wake rejects missing, empty, stopped, and dead-stalled runs', a
   await writeFile(file, JSON.stringify({ ...record, status: 'stalled' }));
   assert.throws(() => watch('dead-stall', { state, run }), new RegExp(`No running or live stalled builders for run ${run}`));
   // Windows reuses PIDs quickly: a stalled record whose PID now belongs to another process (here
-  // this test runner, with a different start time) is still a dead builder.
-  await writeFile(file, JSON.stringify({ ...record, status: 'stalled', pid: process.pid }));
+  // this test runner) is still a dead builder. The recorded token is made distinct, so the test
+  // does not depend on the two processes starting in different seconds (ps has 1 s resolution).
+  await writeFile(file, JSON.stringify({ ...record, status: 'stalled', pid: process.pid, processStartTime: `${record.processStartTime}:other-process` }));
   assert.throws(() => watch('reused-pid', { state, run }), new RegExp(`No running or live stalled builders for run ${run}`));
 });
 
