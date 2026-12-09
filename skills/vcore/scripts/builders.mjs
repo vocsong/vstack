@@ -1232,7 +1232,19 @@ function resumeIdOf(log) {
 }
 
 if (process.argv[2] === '_supervise' && process.send) supervise();
-else {
+else if (process.argv[2] === '_identity' && process.argv.length >= 4 && process.argv.slice(3).every((pid) => /^\d+$/.test(pid))) {
+  // Internal: for each PID still running, print "<pid> <start-time token>" on its own line, from
+  // one process snapshot. Lets the Pi watch extension tell a live builder from a reused PID
+  // without its own process code.
+  try {
+    const wanted = new Set(process.argv.slice(3).map(Number).filter(validPid));
+    const live = wanted.size === 1 ? [snapshotProcess([...wanted][0])].filter(Boolean) : processSnapshot();
+    process.stdout.write(live.filter(({ pid }) => wanted.has(pid)).map(({ pid, startTime }) => `${pid} ${startTime}\n`).join(''));
+  } catch (error) {
+    console.error(`builders: ${error.message}`);
+    process.exitCode = 1;
+  }
+} else {
   const args = process.argv.slice(2);
   try {
     if (args[0] === '--help' || (args[1] === '--help' && args.length === 2)) console.log(usage);

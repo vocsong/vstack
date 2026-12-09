@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -73,6 +73,25 @@ function findNode() {
   throw new Error('Node is required for builder_watch. Install Node.js or add it to PATH.');
 }
 
+/**
+ * Start-time tokens for the given PIDs from one builders.mjs process snapshot, keyed by PID.
+ * Throws when the snapshot cannot be taken within 15 seconds: unverifiable is neither "dead" nor
+ * "live", so the caller reports it instead of guessing.
+ */
+function liveIdentities(script: string, pids: number[], run: string) {
+  const result = spawnSync(findNode(), [script, '_identity', ...pids.map(String)], { encoding: 'utf8', windowsHide: true, timeout: 15_000 });
+  if (result.status !== 0 || result.error) {
+    const why = result.error?.message ?? (result.stderr?.trim().split('\n').at(-1) || `exit ${result.status ?? result.signal}`);
+    throw new Error(`Cannot check whether stalled builders for run ${run} are still alive: ${why}`);
+  }
+  const tokens = new Map<number, string>();
+  for (const line of result.stdout.split('\n')) {
+    const space = line.indexOf(' ');
+    if (space > 0) tokens.set(Number(line.slice(0, space)), line.slice(space + 1));
+  }
+  return tokens;
+}
+
 function requireActiveRun(state: string, run: string) {
   const builders = join(state, 'builders');
   const dir = join(builders, run);
@@ -82,22 +101,34 @@ function requireActiveRun(state: string, run: string) {
   if (!folder) throw new Error(`Builder run folder does not exist: ${dir}`);
   if (!folder.isDirectory()) throw new Error(`Builder run folder is not a real directory: ${dir}`);
   if (!hasStateSuffix(realpathSync(state))) throw new Error('state resolves outside a .vstack-state or .vocs-code/playbooks folder');
-  const active = readdirSync(dir, { withFileTypes: true }).some((entry) => {
-    if (!entry.isFile() || !entry.name.endsWith('.json')) return false;
+  const records = readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    if (!entry.isFile() || !entry.name.endsWith('.json')) return [];
     try {
       const record = JSON.parse(readFileSync(join(dir, entry.name), 'utf8'));
       if (record.id !== basename(entry.name, '.json') || !isAbsolute(record.worktree) || !isAbsolute(record.log) ||
           !Number.isFinite(Date.parse(record.startedAt)) || !Number.isFinite(record.estimateMinutes) ||
-          record.estimateMinutes <= 0 || typeof record.processStartTime !== 'string') return false;
-      if (record.status === 'running') return true;
-      if (record.status !== 'stalled' || !Number.isSafeInteger(record.pid) || record.pid <= 0) return false;
-      process.kill(record.pid, 0); // Read-only liveness check; watch verifies the PID's start time.
-      return true;
+          record.estimateMinutes <= 0 || typeof record.processStartTime !== 'string') return [];
+      return [record];
     } catch {
-      return false; // A removed, unreadable or invalid record cannot make the run watchable.
+      return []; // A removed, unreadable or invalid record cannot make the run watchable.
     }
   });
-  if (!active) throw new Error(`No running or live stalled builders for run ${run}.`);
+  // A running builder settles it without touching processes.
+  if (records.some((record) => record.status === 'running')) return;
+  const stalled = records.filter((record) => record.status === 'stalled' && Number.isSafeInteger(record.pid) && record.pid > 0)
+    .filter((record) => {
+      try { process.kill(record.pid, 0); return true; } catch { return false; } // Cheap first test: is any process using this PID?
+    });
+  if (stalled.length) {
+    const script = findScript();
+    if (!script) throw new Error('builders.mjs not found; reinstall the vstack skills');
+    // PIDs are reused (quickly on Windows), so the process must also be the one the record
+    // started: compare its start-time token with the recorded one. A failed snapshot throws its
+    // own error rather than reading as "none alive" or watching a builder that may be dead.
+    const tokens = liveIdentities(script, stalled.map((record) => record.pid), run);
+    if (stalled.some((record) => tokens.get(record.pid) === record.processStartTime)) return;
+  }
+  throw new Error(`No running or live stalled builders for run ${run}.`);
 }
 
 function parseWatchOutput(stdout: string) {
