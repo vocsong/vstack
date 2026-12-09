@@ -1,6 +1,6 @@
 # Deterministic engineering and continuous improvement
 
-Status: VS0 to VS2 implemented, VS3 schema and ingest built with its producer pending (sections 14 and 15) · proposed 2026-12-08 · split out of the Vocs Ecosystem master specification v0.3.0 (its
+Status: VS0 to VS2 implemented; VS3 schema and ingest built, and a first real record from Vocs Code ingests (sections 14 and 15) · proposed 2026-12-08 · split out of the Vocs Ecosystem master specification v0.3.0 (its
 Appendix V) and checked against vstack 0.3.0 at `b5cb3bf` · amendments in
 [section 12](#12-review-amendments), plan in [section 13](#13-implementation-plan) · tracked in
 [vstack · Issue 30](https://github.com/vocsong/vstack/issues/30)
@@ -356,7 +356,7 @@ Decisions taken while building, within the settled scope:
   (exit 2), so one replay cannot be relabeled as the proof of another control on the same check.
 - **`vstack eval` only ingests.** It blocks a run in any of these cases:
   - its profiles differ in more than the variable under test;
-  - it is graded by the system under test;
+  - it declares that its grader is not independent of the system under test;
   - it made live calls but declares no route, approval or budget;
   - it skipped a planned task, ran an unplanned one, or has a missing or duplicate trial;
   - its grader, suite or task list does not match a trusted `--grader-digest`, `--suite-digest`
@@ -369,11 +369,15 @@ Decisions taken while building, within the settled scope:
 The first real producer is Vocs Code's context benchmark runner. Its record is one experiment with
 a single pinned baseline profile, so ingest reports a measurement and no comparison. It leaves token
 counts out, because its scripted provider's numbers are synthetic, and reports only the provider's
-request count and elapsed time; ingest shows the token fields as unavailable. A comparison of two
-context profiles from that producer is still to come.
+request count and elapsed time; ingest shows the token fields as unavailable. `ACCEPTED` for that
+record means it is well formed, complete against its own plan and consistent with the caller's
+pins. It does not show who graded the run. A comparison of two context profiles from that producer
+is still to come.
 
 Not built here, and left for a later slice: the proof inputs (findings files and replay output)
-come from a trusted runner and are not signed; signing them is left for later. In the same way, an eval-run record's grader, suite and live approval are
-declarations. Digest pins bind them to values the controller trusts, but vstack does not
-establish who graded a run or who approved its spend. Domain maturity counts only a rule's
-`require` list, not checks the planner adds by risk level, so it can understate a domain.
+come from a trusted runner and are not signed; signing them is left for later. In the same way, an
+eval-run record's grader, suite, task list and live approval are declarations. Digest pins bind
+the grader, the suite and the task list to values the controller trusts; live approval has no
+pin. vstack does not establish who graded a run or who approved its spend. Domain maturity counts
+only a rule's `require` list, not checks the planner adds by risk level, so it can understate a
+domain.
