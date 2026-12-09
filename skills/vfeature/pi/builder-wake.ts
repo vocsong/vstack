@@ -74,12 +74,16 @@ function findNode() {
 }
 
 /**
- * Start-time tokens for the given PIDs from one builders.mjs process snapshot, keyed by PID, or
- * null when the snapshot could not be taken within 15 seconds.
+ * Start-time tokens for the given PIDs from one builders.mjs process snapshot, keyed by PID.
+ * Throws when the snapshot cannot be taken within 15 seconds: unverifiable is neither "dead" nor
+ * "live", so the caller reports it instead of guessing.
  */
-function liveIdentities(script: string, pids: number[]) {
+function liveIdentities(script: string, pids: number[], run: string) {
   const result = spawnSync(findNode(), [script, '_identity', ...pids.map(String)], { encoding: 'utf8', windowsHide: true, timeout: 15_000 });
-  if (result.status !== 0 || result.error) return null;
+  if (result.status !== 0 || result.error) {
+    const why = result.error?.message ?? (result.stderr?.trim().split('\n').at(-1) || `exit ${result.status ?? result.signal}`);
+    throw new Error(`Cannot check whether stalled builders for run ${run} are still alive: ${why}`);
+  }
   const tokens = new Map<number, string>();
   for (const line of result.stdout.split('\n')) {
     const space = line.indexOf(' ');
@@ -119,10 +123,10 @@ function requireActiveRun(state: string, run: string) {
     const script = findScript();
     if (!script) throw new Error('builders.mjs not found; reinstall the vstack skills');
     // PIDs are reused (quickly on Windows), so the process must also be the one the record
-    // started: compare its start-time token with the recorded one. If the snapshot cannot be
-    // taken, the answer is unknown, not "none": let the watch start, since it verifies again.
-    const tokens = liveIdentities(script, stalled.map((record) => record.pid));
-    if (!tokens || stalled.some((record) => tokens.get(record.pid) === record.processStartTime)) return;
+    // started: compare its start-time token with the recorded one. A failed snapshot throws its
+    // own error rather than reading as "none alive" or watching a builder that may be dead.
+    const tokens = liveIdentities(script, stalled.map((record) => record.pid), run);
+    if (stalled.some((record) => tokens.get(record.pid) === record.processStartTime)) return;
   }
   throw new Error(`No running or live stalled builders for run ${run}.`);
 }
