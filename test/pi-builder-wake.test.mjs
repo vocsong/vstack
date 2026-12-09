@@ -110,6 +110,22 @@ test('pi builder-wake rejects missing, empty, stopped, and dead-stalled runs', a
   const record = JSON.parse(await readFile(file, 'utf8'));
   await writeFile(file, JSON.stringify({ ...record, status: 'stalled' }));
   assert.throws(() => watch('dead-stall', { state, run }), new RegExp(`No running or live stalled builders for run ${run}`));
+  // Windows reuses PIDs quickly: a stalled record whose PID now belongs to another process (here
+  // this test runner, with a different start time) is still a dead builder.
+  await writeFile(file, JSON.stringify({ ...record, status: 'stalled', pid: process.pid }));
+  assert.throws(() => watch('reused-pid', { state, run }), new RegExp(`No running or live stalled builders for run ${run}`));
+});
+
+test('pi builder-wake watches a stalled builder whose recorded process is still alive', async t => {
+  const { state, startBuilder, setup } = await createEnv(t);
+  const { watch, shutdown } = setup();
+  await startBuilder('slow');
+  const file = path.join(state, 'builders', run, 'slow.json');
+  const record = JSON.parse(await readFile(file, 'utf8'));
+  // Same PID and start time as recorded: a genuinely live stall, so the run is watchable.
+  await writeFile(file, JSON.stringify({ ...record, status: 'stalled' }));
+  assert.equal(watch('live-stall', { state, run }).content[0].text, `Watching builder run ${run}.`);
+  shutdown();
 });
 
 test('pi builder-wake rejects relative or mis-suffixed state paths and deduplicates normalized aliases', async t => {

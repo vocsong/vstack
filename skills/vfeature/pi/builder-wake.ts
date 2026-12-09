@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -73,6 +73,14 @@ function findNode() {
   throw new Error('Node is required for builder_watch. Install Node.js or add it to PATH.');
 }
 
+/** A PID's start-time token from builders.mjs, or null when it cannot be read. */
+function liveIdentity(pid: number) {
+  const script = findScript();
+  if (!script) return null;
+  const result = spawnSync(findNode(), [script, '_identity', String(pid)], { encoding: 'utf8', windowsHide: true, timeout: 15_000 });
+  return result.status === 0 && result.stdout ? result.stdout : null;
+}
+
 function requireActiveRun(state: string, run: string) {
   const builders = join(state, 'builders');
   const dir = join(builders, run);
@@ -91,8 +99,10 @@ function requireActiveRun(state: string, run: string) {
           record.estimateMinutes <= 0 || typeof record.processStartTime !== 'string') return false;
       if (record.status === 'running') return true;
       if (record.status !== 'stalled' || !Number.isSafeInteger(record.pid) || record.pid <= 0) return false;
-      process.kill(record.pid, 0); // Read-only liveness check; watch verifies the PID's start time.
-      return true;
+      process.kill(record.pid, 0); // Cheap first test: is any process using this PID?
+      // PIDs are reused (quickly on Windows), so the process must also be the one the record
+      // started: compare its start-time token with the recorded one.
+      return liveIdentity(record.pid) === record.processStartTime;
     } catch {
       return false; // A removed, unreadable or invalid record cannot make the run watchable.
     }
