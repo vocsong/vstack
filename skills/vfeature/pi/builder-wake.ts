@@ -73,15 +73,19 @@ function findNode() {
   throw new Error('Node is required for builder_watch. Install Node.js or add it to PATH.');
 }
 
-/** Total time the precheck may spend reading process start times, across every stalled record. */
-const identityBudgetMs = 15_000;
-
-/** A PID's start-time token from builders.mjs, or null when it cannot be read in the time left. */
-function liveIdentity(script: string, pid: number, deadline: number) {
-  const timeout = deadline - Date.now();
-  if (timeout <= 0) return null;
-  const result = spawnSync(findNode(), [script, '_identity', String(pid)], { encoding: 'utf8', windowsHide: true, timeout });
-  return result.status === 0 && result.stdout ? result.stdout : null;
+/**
+ * Start-time tokens for the given PIDs from one builders.mjs process snapshot, keyed by PID, or
+ * null when the snapshot could not be taken within 15 seconds.
+ */
+function liveIdentities(script: string, pids: number[]) {
+  const result = spawnSync(findNode(), [script, '_identity', ...pids.map(String)], { encoding: 'utf8', windowsHide: true, timeout: 15_000 });
+  if (result.status !== 0 || result.error) return null;
+  const tokens = new Map<number, string>();
+  for (const line of result.stdout.split('\n')) {
+    const space = line.indexOf(' ');
+    if (space > 0) tokens.set(Number(line.slice(0, space)), line.slice(space + 1));
+  }
+  return tokens;
 }
 
 function requireActiveRun(state: string, run: string) {
@@ -115,9 +119,10 @@ function requireActiveRun(state: string, run: string) {
     const script = findScript();
     if (!script) throw new Error('builders.mjs not found; reinstall the vstack skills');
     // PIDs are reused (quickly on Windows), so the process must also be the one the record
-    // started: compare its start-time token with the recorded one, within one shared time budget.
-    const deadline = Date.now() + identityBudgetMs;
-    if (stalled.some((record) => liveIdentity(script, record.pid, deadline) === record.processStartTime)) return;
+    // started: compare its start-time token with the recorded one. If the snapshot cannot be
+    // taken, the answer is unknown, not "none": let the watch start, since it verifies again.
+    const tokens = liveIdentities(script, stalled.map((record) => record.pid));
+    if (!tokens || stalled.some((record) => tokens.get(record.pid) === record.processStartTime)) return;
   }
   throw new Error(`No running or live stalled builders for run ${run}.`);
 }

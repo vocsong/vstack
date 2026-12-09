@@ -115,6 +115,9 @@ test('pi builder-wake rejects missing, empty, stopped, and dead-stalled runs', a
   // does not depend on the two processes starting in different seconds (ps has 1 s resolution).
   await writeFile(file, JSON.stringify({ ...record, status: 'stalled', pid: process.pid, processStartTime: `${record.processStartTime}:other-process` }));
   assert.throws(() => watch('reused-pid', { state, run }), new RegExp(`No running or live stalled builders for run ${run}`));
+  // Several stalled records are checked from one snapshot; one genuine match among reused PIDs is enough.
+  const identity = await cli('_identity', String(process.pid), '999999999');
+  assert.match(identity.stdout, new RegExp(`^${process.pid} \\S+\\n$`), 'only running PIDs are listed, one per line');
 });
 
 test('pi builder-wake watches a stalled builder whose recorded process is still alive', async t => {
