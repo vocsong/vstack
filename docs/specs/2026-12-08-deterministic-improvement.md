@@ -1,6 +1,6 @@
 # Deterministic engineering and continuous improvement
 
-Status: proposed · 2026-12-08 · split out of the Vocs Ecosystem master specification v0.3.0 (its
+Status: VS0 to VS2 implemented, VS3 schema and ingest built with its producer pending (sections 14 and 15) · proposed 2026-12-08 · split out of the Vocs Ecosystem master specification v0.3.0 (its
 Appendix V) and checked against vstack 0.3.0 at `b5cb3bf` · amendments in
 [section 12](#12-review-amendments), plan in [section 13](#13-implementation-plan) · tracked in
 [vstack · Issue 30](https://github.com/vocsong/vstack/issues/30)
@@ -239,7 +239,136 @@ Paths below are proposed ownership boundaries, not existing files.
 Ready first: DI1. Then DI2, then DI3. DI4's schema can start as soon as DI1 is done; its ingest half
 waits for a producer. Stages VS4 and VS5 get their own slices when DI3 has shipped.
 
-- [ ] DI1 Baseline
-- [ ] DI2 `vstack audit` and `vstack recommend`
-- [ ] DI3 Control records and `vstack ratchet`
-- [ ] DI4 Shared evaluation record and `vstack eval` ingest
+- [x] DI1 Baseline — [section 14](#14-baseline-vs0)
+- [x] DI2 `vstack audit` and `vstack recommend` — [section 15](#15-as-built-vs1-to-vs3)
+- [x] DI3 Control records and `vstack ratchet` — [section 15](#15-as-built-vs1-to-vs3)
+- [ ] DI4 Shared evaluation record and `vstack eval` ingest — the schema and ingest are built and
+  tested on synthetic records ([section 15](#15-as-built-vs1-to-vs3)). Ingesting a record from the
+  real producer, CE3, waits for it ([VocsCode · Issue 942](https://github.com/vocsong/VocsCode/issues/942));
+  tick this when one ingests cleanly.
+
+## 14. Baseline (VS0)
+
+Pinned at `078fb77da2e8e194e6e2224e6ff135c285212022` (vstack 0.3.0, `main` on 9 December 2026).
+
+**VS-T01 at that revision**, in a clean detached checkout on Windows 11 with Node 22.23.5:
+`npm run check` exit 0 (55 modules), `npm run demo` exit 0, `node --test` exit 0 with 477 tests,
+477 pass, 0 fail, 0 skipped, 0 todo. The checkout was still clean afterwards. No Vocs Code,
+Docker, cloud or model was used.
+
+| Surface | At the pinned revision |
+| --- | --- |
+| CLI commands | `plan`, `verify`, `gate`, `attest`, `replay`, `onboard` (`cli/vstack.mjs`); exit codes 0 `PASS` to 6 `PASS_WITH_EXCEPTIONS` (`src/exit.mjs`) |
+| Playbooks | `housekeep`, `varchitect`, `vbugfix`, `vcore`, `vfeature`, `vformal`, `vgrill`, `vmerge`, `vredesign`, `vrefactor`, `vretro`, `vreview`, `vsetup`, `vslice`, `vspec`, `vstack`, `vstack-install`, `vverify` |
+| Schemas | `policy`, `task`, `attestation`, `report` (all version 2) |
+| Policy fields | `version`, `protected`, `rules`, `fallback`, `checks`, `keys`, `independence`. A check has `id`, `kinds`, `level`, `controls`, `source`, `argv`, `timeoutMs`, `report`, `minTests`, `inputs`, `needs`, `attestedBy`, `procedure`, `waivable`, `links`, `inventory`, `description`, `rationale`. A rule has `id`, `level`, `require`, `approvals`, `ci`, `paths`, `description`, `rationale`. Check kinds include `formal`. |
+| Hooks and adapters | `src/hooks/pre-push.mjs`, `src/hooks/claude-stop.mjs`, `src/hooks/pi-extension.mjs` with `src/hooks/guard.mjs`; the stdio MCP server (`plan`, `verify`, `gate`, `status`, `report`); the onboarding workflow controller. All are installed per project by onboarding; none is on by default. |
+| Evidence | Signed reports and attestations, carry records (`src/carry.mjs`), check fingerprints (`src/fingerprint.mjs`), the passing-test inventory (`src/inventory.mjs`), replay, and the learning loop's run history (`src/history/`). |
+| Control catalogue | `standards/controls.json`: the 217 AEVF v1.0 control IDs a check may cite in `controls`. |
+
+Overlaps with this specification, named so nothing is built twice:
+
+1. **"Control" already means an AEVF v1.0 catalogue ID** (`standards/controls.json`, the check's
+   `controls` field). A control record here is a different thing: a repository-specific constraint
+   with an owner and a lifecycle. Records use `C-` IDs, which the catalogue never uses, and live
+   under `.vstack/controls/`.
+2. **Fingerprints.** `src/fingerprint.mjs` digests a check's definition and inputs for carry. A
+   ratchet finding's fingerprint is a separate function in `src/ratchet/baseline.mjs`.
+3. **Inventory** (A04). `src/inventory.mjs` keeps its name. The audit never calls it.
+4. **Baseline.** `inventory: "baseline"` on a check compares passing tests against the base. A
+   ratchet baseline is an approved findings file. Both read the base, never the candidate.
+5. **Discovery.** `src/onboard/discover.mjs` reads the working tree to write a policy. The audit
+   reads Git objects at a pinned commit and writes nothing; neither calls the other.
+6. **Protected paths.** This repository's policy protects `.vstack/**`. The onboarding presets
+   do not: they add a `verification-policy` rule that raises `.vstack/**` to V2 (V3 with a
+   `policy-owner` approval under `strict`), with `protected: []`. Control records and ratchet
+   baselines therefore need no new policy field. Whatever the policy says, a candidate's edits to
+   these records never take effect: the ratchet blocks on any change under `.vstack/ratchets/**`,
+   and `controls diff` takes every effective state from the base. `vstack recommend` suggests
+   protecting `.vstack/**` where a policy does not (`R-PROTECT-CONTROLS`).
+7. **`vretro`, `vformal`, `vsetup`, `vmerge`** (A03). `vretro` already proposes ratchets; its
+   proposals become observation and control records. `vformal` keeps authoring L3 checks.
+8. **Replay.** `vstack replay` already proves red on base and green on candidate for a test.
+   `vstack controls prove --replay` reuses that output for a control enforced by a check and
+   binds it to the control record, the base and the base policy; it does not run a second replay.
+
+## 15. As built (VS1 to VS3)
+
+Implemented in the pull request that closes [vstack · Issue 30](https://github.com/vocsong/vstack/issues/30).
+Operator documentation is [docs/improvement.md](../improvement.md).
+
+| Piece | Where | Acceptance |
+| --- | --- | --- |
+| `vstack audit` | `src/commands/audit.mjs`, `src/audit/audit.mjs`, `src/audit/tree.mjs`, `schemas/audit.schema.json`; synthetic repositories are built by the tests, not stored under `test/fixtures/audit/` | VS-T02 in `test/audit.test.mjs` |
+| `vstack recommend`, observation record | `src/commands/recommend.mjs`, `src/audit/recommend.mjs`, `schemas/observation.schema.json` | VS-T03 in `test/audit.test.mjs` |
+| Control record, `vstack controls list`, `diff`, `prove` | `schemas/control.schema.json`, `src/controls/registry.mjs`, `src/commands/controls.mjs` | VS-T03, VS-T04, VS-T07 in `test/audit.test.mjs`, `test/controls.test.mjs`, `test/ratchet.test.mjs` |
+| `vstack ratchet`, baseline, findings and report | `schemas/ratchet-*.schema.json`, `src/ratchet/baseline.mjs`, `src/ratchet/compare.mjs`, `src/commands/ratchet.mjs` | VS-T05 to VS-T07 in `test/ratchet.test.mjs` |
+| Static-budget port (A09) | `src/ratchet/static-budget.mjs`, `vstack ratchet adapt`, fixture `test/fixtures/ratchet/static-budget.json` | `test/ratchet.test.mjs` |
+| Evaluation record, `vstack eval` | `schemas/eval-run.schema.json`, `src/eval/ingest.mjs`, `src/commands/eval.mjs` | VS-T08, VS-T14 in `test/eval.test.mjs` |
+
+Decisions taken while building, within the settled scope:
+
+- **The audit reads one commit, not the working tree.** That makes it byte-reproducible and makes
+  running a discovered script impossible rather than merely avoided. A subdirectory workspace
+  reads the whole repository. A partial clone or a promisor remote is refused, because reading a
+  missing object would fetch it from the remote. Script bodies are reported as SHA-256 digests, since scripts can
+  embed credentials.
+- **Maturity** reports `level`, which is what the audit itself can show and never goes above
+  `VM1`, and `declared`, which is what the declarations would support once enforcement is shown.
+  The same pair is given for each policy rule and the fallback (`domains`), judged from the
+  checks that domain requires.
+- **Only the trusted tree's records count.** `controls diff` reports every effective state from
+  the base and lists candidate changes for protected review. A candidate can add a control in
+  `observed`, `triaged` or `proposed`. Any change to a control past `proposed` (even one that
+  keeps its state), any skipped lifecycle step, an unchanged version or a deletion is a policy
+  violation (exit 4), and so is dropping any evidence the base recorded, retirement included. An
+  approval must name someone other than the proposer.
+- **Fingerprints** hash rule, rule version, path and semantic identity (a metric, symbol or
+  dependency edge), never the line or the count. A finding at a new path counts as moved only
+  when Git pairs the paths as a rename between base and candidate.
+- **The ratchet blocks rather than guesses** when the baseline is missing or invalid, when the
+  scanner, its configuration digest or a rule version differs from the baseline, when a baselined
+  rule is not reported, when the findings are for another revision, or when the candidate touches
+  `.vstack/ratchets/**` or the baseline's `protectedInputs`. That last check compares paths
+  case-insensitively, includes submodule pointers, and overrides repository diff config that
+  could hide a change. Both the baseline and the findings must carry a configuration digest.
+- **Exceptions expire against a clock the candidate cannot set.** By default that is the current
+  time, never earlier than either commit. `--evaluated-at` makes a rerun reproducible, and the
+  report says which clock was used. Expiry dates must be real calendar dates.
+- **Coverage.** Findings may list the files the scanner read. Debt in a file that still exists
+  but was not read then blocks instead of counting as removed, so a partial scan cannot clear it.
+- **The static-budget port** maps each `(file, metric)` ceiling to one finding and keeps the
+  implicit zero for files that are not listed. It refuses a budget whose global ceiling is below
+  the per-file sum, so the per-file port is never looser than the original. It also refuses a
+  measurement that is empty, missing, or missing a count, and lists every measured file as
+  scanned. One difference is deliberate: a renamed file keeps its findings,
+  as section 3 asks, where Vocs Code's script checks the new path against zero. On Vocs Code
+  `7615741`, Vocs Code's own per-file comparison and `vstack ratchet` against the ported baseline
+  agree: 547 files measured, 0 failures, all 242 findings unchanged. Vocs Code can keep its own
+  script until it switches to `vstack ratchet adapt` and `vstack ratchet` in its CI.
+- **`vstack controls prove`** reads the control from `--revision`, which the controller chooses
+  from the protected branch just as it chooses `--base`. When the base already holds the
+  control, its enforcement must be unchanged there. A ratchet control is proved with findings
+  fixtures. A check control is proved with a `vstack replay` output, which must be `CONFIRMED`,
+  bound to `--base`, the base policy digest and the control's check, and show the whole check
+  failing on the base and passing on the candidate. A proof binds a control version only through
+  the fixture digests that version records. Right outcomes with nothing recorded give `UNBOUND`
+  (exit 2), so one replay cannot be relabeled as the proof of another control on the same check.
+- **`vstack eval` only ingests.** It blocks a run in any of these cases:
+  - its profiles differ in more than the variable under test;
+  - it is graded by the system under test;
+  - it made live calls but declares no route, approval or budget;
+  - it skipped a planned task, ran an unplanned one, or has a missing or duplicate trial;
+  - its grader, suite or task list does not match a trusted `--grader-digest`, `--suite-digest`
+    or `--tasks-digest`.
+
+  The pass rate is computed over attempted trials. Without pins, the grader, suite, task list
+  and live approval are reported as `declared`: ingest checks that they are there, not that they are
+  genuine. Runs are never pooled, and `promotion` is always `none`.
+
+Not built here, and left for a later slice: ingesting a real CE3 record (DI4). The proof inputs
+(findings files and replay output) come from a trusted runner and are not signed; signing them
+is also left for later. In the same way, an eval-run record's grader, suite and live approval are
+declarations. Digest pins bind them to values the controller trusts, but vstack does not
+establish who graded a run or who approved its spend. Domain maturity counts only a rule's
+`require` list, not checks the planner adds by risk level, so it can understate a domain.

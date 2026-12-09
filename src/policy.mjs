@@ -37,9 +37,9 @@ function edPublicKey(value) {
 
 // Interpret only the keywords used by our two shipped schemas. Both file and schema consumers
 // share the same property sets; semantic constraints (e.g. key identity) are checked separately.
-export function validateShape(value, root, name) {
-  const code = `INVALID_${name.toUpperCase()}`;
-  if (value?.version === 1) return [{ code, detail: `version: migrate the AEVF ${name} to version 2` }];
+export function validateShape(value, root, name, { legacyVersion = true } = {}) {
+  const code = `INVALID_${name.toUpperCase().replaceAll('-', '_')}`;
+  if (legacyVersion && value?.version === 1) return [{ code, detail: `version: migrate the AEVF ${name} to version 2` }];
   const errors = [];
   const matches = (v, s) => {
     let valid = true;

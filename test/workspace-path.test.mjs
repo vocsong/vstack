@@ -30,7 +30,9 @@ test('workspace containment resolves existing ancestors and compares whole segme
     const mixedCase = join(root, 'long WORKSPACE name');
     assert.equal(workspacePath(mixedCase, child(workspace)).inside, true);
     assert.equal(workspacePath(workspace, child(mixedCase)).inside, true);
-    const short = execFileSync(process.env.ComSpec, ['/d', '/u', '/c', 'for %I in (.) do @echo %~fsI'],
+    // vstack verify passes checks SystemRoot but not ComSpec, so fall back to the system shell.
+    const shell = process.env.ComSpec ?? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe');
+    const short = execFileSync(shell, ['/d', '/u', '/c', 'for %I in (.) do @echo %~fsI'],
       { cwd: workspace, encoding: 'utf16le' }).trim();
     if (basename(short).toLowerCase() === basename(workspace).toLowerCase()) {
       ctx.diagnostic('8.3 alias assertions not run: the temp volume did not generate a short name');

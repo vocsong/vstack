@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/vocsong/vstack/schemas/observation.schema.json",
+  "title": "vstack control observation",
+  "description": "One captured failure, friction or audit finding (spec section 2), as vretro or an owner records it. It is evidence for a proposal only: it has no state, approval or enforcement field, so it cannot activate anything.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "source", "revision", "evidenceRef", "invariant", "intent", "severity", "rootCause", "paths", "risk", "enforceable"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "id": { "$ref": "#/$defs/name" },
+    "source": { "enum": ["review", "ci", "incident", "agent-trace", "owner-report", "audit"] },
+    "repository": { "type": "string", "maxLength": 200 },
+    "revision": { "type": "string", "pattern": "^[0-9a-f]{40}(?:[0-9a-f]{24})?$" },
+    "evidenceRef": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "invariant": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
+    "intent": { "type": "string", "minLength": 1, "maxLength": 2000 },
+    "severity": { "enum": ["low", "medium", "high", "critical"] },
+    "rootCause": { "enum": ["missing-requirement", "bad-implementation", "insufficient-test", "flaky-check", "unsuitable-tooling", "poor-context", "ambiguous-decision"] },
+    "paths": { "type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true, "items": { "type": "string", "format": "aevf-glob" } },
+    "risk": { "enum": ["V0", "V1", "V2", "V3", "V4"] },
+    "enforceable": { "type": "boolean" },
+    "mechanism": { "enum": ["structure", "static-rule", "ratchet", "test", "runtime-check", "formal", "instruction"] }
+  },
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,119}$" }
+  }
+}
