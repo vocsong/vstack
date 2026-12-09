@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "id": "ctx-m2-baseline.66139d573c5c.7bb363b9",
+  "producer": {
+    "name": "vocs-code/benchmark-context",
+    "version": "0.14.0"
+  },
+  "suite": {
+    "id": "vocs-code/context-fixtures",
+    "version": "tasks a725b3a097da",
+    "digest": "sha256:a725b3a097daf91ed67998fd9bcfff5df0d7cba9344845625c114b59064829da",
+    "heldOut": false
+  },
+  "variable": {
+    "kind": "context-profile",
+    "name": "context-profile"
+  },
+  "grader": {
+    "id": "vocs-code/context-fixture-graders",
+    "version": "graders a02586ebfd6a",
+    "digest": "sha256:a02586ebfd6af0a58a339e007b27ec2d323c87e8adbd414c69ba132e53ef935e",
+    "kind": "deterministic",
+    "independent": true
+  },
+  "environment": {
+    "isolation": "native",
+    "snapshot": "66139d573c5cf4db37c3bf94922f7ecf64df5390",
+    "fixturesDigest": "sha256:154a07176e9ce203601eac99171de0cb89bcd355786784f3c5e399cbcc1893e4"
+  },
+  "live": {
+    "calls": false
+  },
+  "plan": {
+    "trialsPerTask": 2,
+    "tasks": [
+      "read-and-report",
+      "write-new-file",
+      "read-then-edit"
+    ],
+    "successThreshold": 1
+  },
+  "profiles": [
+    {
+      "id": "A-native",
+      "role": "baseline",
+      "pins": {
+        "harness": "pi/sdk 1.8.0",
+        "adapterVersion": "vocs-code 0.14.0 at 66139d573c5c",
+        "modelRoute": "ctx-bench/scripted (openai-completions, loopback)",
+        "reasoning": "off",
+        "contextProfile": "native",
+        "tools": "sha256:1aefbcbe25ca97b7419b4cdc65206e590a384f3159878ec354f1b948ee28aadd",
+        "permissionProfile": "ask; fixture approvals inside the project only",
+        "skillRevision": "none",
+        "ruleRevision": "none",
+        "controlRevision": "none"
+      }
+    }
+  ],
+  "trials": [
+    {
+      "task": "read-and-report",
+      "profile": "A-native",
+      "trial": 1,
+      "status": "passed",
+      "usage": {
+        "modelCalls": 2,
+        "elapsedMs": 2401
+      },
+      "measurementRef": "sha256:09435626f4b11bbd4fce1812569c968313477c063d81ed5a9a2ed9ad938e9e8b"
+    },
+    {
+      "task": "read-and-report",
+      "profile": "A-native",
+      "trial": 2,
+      "status": "passed",
+      "usage": {
+        "modelCalls": 2,
+        "elapsedMs": 2283
+      },
+      "measurementRef": "sha256:70f852c5784c4bb4912958afbffa1adaae28a7f5d344052adb5866012f6a4e5c"
+    },
+    {
+      "task": "write-new-file",
+      "profile": "A-native",
+      "trial": 1,
+      "status": "passed",
+      "usage": {
+        "modelCalls": 2,
+        "elapsedMs": 2257
+      },
+      "measurementRef": "sha256:8aa858d46a1591647550b570d0f14bf5da30ab17a9727315f34648ee0e547e89"
+    },
+    {
+      "task": "write-new-file",
+      "profile": "A-native",
+      "trial": 2,
+      "status": "passed",
+      "usage": {
+        "modelCalls": 2,
+        "elapsedMs": 2312
+      },
+      "measurementRef": "sha256:54047cd247c93a1149193805468e3f1391a6e7b0e2bfcdef99de567821f9fdf2"
+    },
+    {
+      "task": "read-then-edit",
+      "profile": "A-native",
+      "trial": 1,
+      "status": "passed",
+      "usage": {
+        "modelCalls": 3,
+        "elapsedMs": 2363
+      },
+      "measurementRef": "sha256:8e1b9a68d61f137d88e106a1db6d4c62fed2da136df1a728c268698e0b2cde6e"
+    },
+    {
+      "task": "read-then-edit",
+      "profile": "A-native",
+      "trial": 2,
+      "status": "passed",
+      "usage": {
+        "modelCalls": 3,
+        "elapsedMs": 2271
+      },
+      "measurementRef": "sha256:d0682586ecfdb51c0a08ff8ed7694e7ba2094605922e97480ea8e9ccef31a071"
+    }
+  ]
+}
