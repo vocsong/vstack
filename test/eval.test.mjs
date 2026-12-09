@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -148,4 +148,48 @@ test('VS-T14: context-profile and skill runs stay separate, are counted once and
   const out = JSON.parse(both.stdout);
   assert.equal(out.reasons.filter(r => r.code === 'INVALID_INPUT').length, 2);
   assert.equal(out.runs.length, 1, 'the readable run is still ingested');
+});
+
+test('DI4: a real context benchmark record from Vocs Code ingests cleanly, and its pins hold', () => {
+  // The unmodified output of Vocs Code's benchmark runner; test/fixtures/eval/README.md says where it came from.
+  const file = fileURLToPath(new URL('./fixtures/eval/vocs-code-context-benchmark.eval-run.json', import.meta.url));
+  const record = JSON.parse(readFileSync(file, 'utf8'));
+  const trials = record.trials.length;
+
+  // As declared.
+  const declared = ingestRun(record, 'fixture');
+  assert.equal(declared.outcome, 'ACCEPTED');
+  assert.deepEqual(declared.reasons, []);
+  assert.deepEqual(declared.trust, { grader: 'declared', suite: 'declared', tasks: 'declared', liveApproval: 'not-needed' });
+
+  // One pinned baseline profile: a measurement of the native context, not a comparison.
+  assert.equal(declared.variable.kind, 'context-profile');
+  assert.equal(declared.comparison, null);
+  assert.equal(declared.profiles.length, 1);
+  const [baseline] = declared.profiles;
+  assert.deepEqual({ role: baseline.role, attempted: baseline.attempted, passed: baseline.passed, passRate: baseline.passRate, meetsThreshold: baseline.meetsThreshold },
+    { role: 'baseline', attempted: trials, passed: trials, passRate: 1, meetsThreshold: true });
+  assert.equal(trials, record.plan.tasks.length * record.plan.trialsPerTask);
+
+  // The producer leaves out what it did not measure: its scripted provider's token counts are
+  // synthetic, so only the request count and the elapsed time are there.
+  assert.deepEqual(baseline.usage.inputTokens, { measured: 0, unavailable: trials });
+  assert.equal(baseline.usage.modelCalls.measured, trials);
+  assert.equal(baseline.usage.elapsedMs.measured, trials);
+  assert.equal(record.live.calls, false);
+
+  // With the caller's trusted pins, and with a wrong one.
+  const pins = { graderDigest: record.grader.digest, suiteDigest: record.suite.digest, tasksDigest: tasksDigest(record.plan.tasks) };
+  const pinned = ingestRun(record, 'fixture', pins);
+  assert.equal(pinned.outcome, 'ACCEPTED');
+  assert.deepEqual(pinned.trust, { grader: 'pinned', suite: 'pinned', tasks: 'pinned', liveApproval: 'not-needed' });
+  assert.deepEqual(codes(ingestRun(record, 'fixture', { ...pins, graderDigest: ref('0') })), ['UNTRUSTED_GRADER']);
+
+  // Through the CLI, as a controller runs it.
+  const cli = spawnSync(process.execPath, [cliPath, 'eval', '--run', file], { encoding: 'utf8' });
+  assert.equal(cli.status, 0, cli.stderr);
+  const report = JSON.parse(cli.stdout);
+  assert.equal(report.outcome, 'ACCEPTED');
+  assert.equal(report.runs[0].id, record.id);
+  assert.equal(report.promotion, 'none');
 });
