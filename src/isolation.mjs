@@ -1,13 +1,12 @@
 // Linux pilot. Only the controller chooses the image; neither tasks nor policies can opt out.
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { git } from './git.mjs';
 
 export const imageId = value => typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value);
 const docker = '/usr/bin/docker';
-const env = { PATH: '/usr/bin:/bin' };
 const daemon = '--host=unix:///var/run/docker.sock';
 
 /** Build a committed-only input. Never share the working tree, Git config, or verifier home. */
@@ -44,6 +43,9 @@ process.execve(process.execPath,[process.execPath,...args],process.env);
 export function isolatedLaunch({ isolationImage, bundle, base, candidate, reportPath, argv }) {
   if (!imageId(isolationImage) || argv[0] !== 'node' || !bundle || !base || !candidate ||
       [bundle, reportPath].some(path => path && /[,"\r\n]/.test(path))) throw new Error('unsupported isolation request');
+  // A host Docker config can inject proxy credentials even when networking is off.
+  // The verifier deletes this private directory together with the input bundle.
+  const env = { PATH: '/usr/bin:/bin', DOCKER_CONFIG: mkdtempSync(join(dirname(bundle), 'docker-')) };
   const name = `vstack-${randomUUID()}`;
   const mounts = [`--mount=type=bind,src=${bundle},dst=/vstack-source.bundle,readonly`];
   if (reportPath) {
@@ -56,6 +58,7 @@ export function isolatedLaunch({ isolationImage, bundle, base, candidate, report
   const args = argv.slice(1).map(arg => arg === '{npm}' ? '/usr/local/lib/node_modules/npm/bin/npm-cli.js'
     : arg.replaceAll('{report}', '/vstack-report'));
   return { command: docker, env, args: [daemon, 'run', '--rm', '--pull=never', `--name=${name}`, '--init',
+    '--env=CI=true', '--env=NO_COLOR=1', '--env=GIT_NO_REPLACE_OBJECTS=1',
     '--network=none', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--user=1000:1000',
     '--pids-limit=512', '--memory=8g', '--cpus=2', ...mounts, '--entrypoint=/usr/local/bin/node',
     isolationImage, '-e', boot, '--', base, candidate, ...args],

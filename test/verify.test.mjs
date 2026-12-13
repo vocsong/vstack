@@ -569,6 +569,9 @@ if (process.env.VSTACK_TEST_IMAGE) test('isolated CLI confines checks and binds 
     assert.equal(fs.existsSync(process.argv[1]),false);
     assert.equal(fs.existsSync('/var/run/docker.sock'),false);
     assert.equal(process.env.VSTACK_HOST_CANARY,undefined);
+    assert.equal(process.env.CI,'true');
+    assert.equal(process.env.NO_COLOR,'1');
+    assert.equal(process.env.GIT_NO_REPLACE_OBJECTS,'1');
     assert.deepEqual(Object.keys(require('node:os').networkInterfaces()).filter(k=>k!=='lo'),[]);
     assert.throws(()=>fs.writeFileSync('/vstack-source.bundle','overwrite'),{code:'EROFS'});
     assert.equal(fs.readFileSync('guide.md','utf8'),'after\\n');

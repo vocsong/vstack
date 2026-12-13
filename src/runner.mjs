@@ -78,14 +78,16 @@ export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime, signal
       const [command, ...args] = argv;
       const resolved = container?.command ?? (command === 'node' ? process.execPath : resolveExecutable(command, cwd, env));
       executable = { argv0: check.argv[0], resolved };
-      if (resolved === process.execPath && args.includes('--test')) {
+      // Docker is only a transport. Preserve Node's file-only report filtering.
+      const checkArgs = container ? check.argv.slice(1) : args;
+      if ((container || resolved === process.execPath) && checkArgs.includes('--test')) {
         isTestFile = name => {
           if (!name || name.includes('\0')) return false;
           const file = absolutePath(cwd, name);
           const fromRoot = relative(cwd, file);
           if (isAbsolute(fromRoot) || fromRoot.split(sep, 1)[0] === '..') {
             // Never stat an arbitrary external path supplied by a report.
-            return args.some(arg => !arg.startsWith('-') && relative(file, absolutePath(cwd, arg)) === '');
+            return checkArgs.some(arg => !arg.startsWith('-') && relative(file, absolutePath(cwd, arg)) === '');
           }
           try { return statSync(file, { throwIfNoEntry: false })?.isFile() ?? false; }
           catch { return false; } // A test name need not be a valid or accessible path.
