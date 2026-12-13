@@ -10,6 +10,7 @@ import { discoverStarter, starterTask } from './starter.mjs';
 import { fingerprintCheck } from './fingerprint.mjs';
 import { carryForward } from './carry.mjs';
 import { executeCheck } from './runner.mjs';
+import { imageId, bundleForChecks } from './isolation.mjs';
 import { compareInventory } from './inventory.mjs';
 import { canonicalJSON, signReport, verifyAttestations } from './attest.mjs';
 import { advisoryReasonCodes, decide } from './gate.mjs';
@@ -143,6 +144,12 @@ async function verify(options, cleanupGitHome) {
     report.proposals = p.proposals ?? null;
     report.plan = { checks: p.checks, rules: p.rules, approvals: p.approvals, reviews: p.reviews };
     const runtime = report.runtime;
+    const { isolationImage } = options;
+    if (isolationImage !== undefined) {
+      if (!imageId(isolationImage) || process.platform !== 'linux' || p.checks.some(c => c.inventory === 'baseline')) {
+        reasons.push({ code: 'INVALID_INPUT', detail: 'Isolation needs Linux, a local image ID and no baseline inventory checks' });
+      } else runtime.isolationImage = isolationImage;
+    }
     const policy = policyInput?.policy, task = taskInput?.task;
     if (cwd) {
       const input = (label, load) => {
@@ -195,7 +202,10 @@ async function verify(options, cleanupGitHome) {
       }
       if (runnable) {
         const env = commandEnv();
-        const runnerOptions = { cwd, tmpDir, logsDir, env, runtime, signal: options.signal };
+        const runnerOptions = { cwd, tmpDir, logsDir, env, runtime, signal: options.signal, isolationImage, base, candidate };
+        if (isolationImage !== undefined && options.execute !== false) {
+          runnerOptions.bundle = bundleForChecks(cwd, tmpDir);
+        }
         for (const check of p.checks) {
           if (options.signal?.aborted) runnable = false;
           const { requiresAttestation, ...definition } = check;

@@ -12,7 +12,7 @@
     "advisory": { "type": "boolean" },
     "runtime": {
       "type": "object", "additionalProperties": false, "required": ["node", "platform", "arch", "git"],
-      "properties": { "node": { "type": "string" }, "platform": { "type": "string" }, "arch": { "type": "string" }, "git": { "$ref": "#/$defs/nullableString" } }
+      "properties": { "node": { "type": "string" }, "platform": { "type": "string" }, "arch": { "type": "string" }, "git": { "$ref": "#/$defs/nullableString" }, "isolationImage": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" } }
     },
     "startedAt": { "type": "string", "format": "date-time" },
     "finishedAt": { "type": "string", "format": "date-time" },
