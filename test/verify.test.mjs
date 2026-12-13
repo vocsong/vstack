@@ -598,6 +598,16 @@ if (process.env.VSTACK_TEST_IMAGE) test('isolated CLI confines checks and binds 
   const tested = cliRun(inputs(r,p),'verify',{extra:isolated});
   assert.equal(tested.code,0,JSON.stringify(tested.report.checks));
   assert.equal(tested.report.checks[0].counts.pass,1);
+  writeFileSync(join(r.cwd,'suite.test.cjs'),'// intentionally contains no tests\n');
+  r.candidate = r.commit('empty test file');
+  for (const format of ['junit', 'tap']) {
+    p.checks[0].report = format;
+    p.checks[0].argv = ['node','--test',`--test-reporter=${format}`,'--test-reporter-destination={report}','suite.test.cjs'];
+    const empty = cliRun(inputs(r,p),'verify',{extra:isolated});
+    assert.equal(empty.report.checks[0].status,'FAIL',`empty ${format} file must not pass`);
+    assert.equal(empty.report.checks[0].reason,'MISSING_OR_INCOMPLETE_TEST_SUMMARY');
+  }
+  p.checks[0].report = 'junit';
   p.checks[0].argv = ['node','-e','process.exit(0)','{report}'];
   assert.notEqual(cliRun(inputs(r,p),'verify',{extra:isolated}).code,0);
 });
