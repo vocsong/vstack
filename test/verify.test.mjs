@@ -554,6 +554,54 @@ test('verify forwards optional files and runner key, and refuses workspace log p
   assert.equal(existsSync(workspaceLogs), false, 'refuse before creating logs');
 });
 
+if (process.env.VSTACK_TEST_IMAGE) test('isolated CLI confines checks and binds signed carry to the image', ctx => {
+  const image = process.env.VSTACK_TEST_IMAGE;
+  const r = repo(ctx), p = policy();
+  const file = join(r.root, 'runner.pem');
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  p.keys.push({ id:'fixture', roles:['runner'], publicKey:publicKey.export({type:'spki',format:'pem'}) });
+  writeFileSync(file, privateKey.export({type:'pkcs8',format:'pem'}), {mode:0o600});
+  const marker = join(r.cwd, 'host-marker');
+  p.checks[0].timeoutMs = 30000;
+  p.checks[0].argv = ['node','-e', `
+    const fs = require('node:fs'), assert = require('node:assert/strict');
+    assert.equal(process.getuid(),1000);
+    assert.equal(fs.existsSync(process.argv[1]),false);
+    assert.equal(fs.existsSync('/var/run/docker.sock'),false);
+    assert.equal(process.env.VSTACK_HOST_CANARY,undefined);
+    assert.deepEqual(Object.keys(require('node:os').networkInterfaces()).filter(k=>k!=='lo'),[]);
+    assert.throws(()=>fs.writeFileSync('/vstack-source.bundle','overwrite'),{code:'EROFS'});
+    assert.equal(fs.readFileSync('guide.md','utf8'),'after\\n');
+    fs.writeFileSync('host-marker','container-only');
+  `,file];
+  const i = inputs(r,p);
+  const isolated = ['--isolation-image',image];
+  const {report,code} = cliRun(i,'verify',{extra:[...isolated,'--runner-key',file,'--runner-key-id','fixture'],env:{...process.env,VSTACK_HOST_CANARY:'fixture'}});
+  assert.equal(code,0,JSON.stringify(report.reasons)+JSON.stringify(report.checks));
+  assert.equal(report.runtime.isolationImage,image);
+  assert.equal(report.signature.keyId,'fixture');
+  assert.equal(existsSync(marker),false);
+  const carry = join(r.root,'carry.json');
+  writeFileSync(carry,JSON.stringify(report));
+  const gate = args => cliRun(i,'gate',{extra:[...args,'--carry',carry]}).code;
+  assert.equal(gate(isolated),0);
+  assert.notEqual(gate([]),0);
+  assert.notEqual(gate(['--isolation-image',`sha256:${'0'.repeat(64)}`]),0);
+  writeFileSync(carry,JSON.stringify({...report,startedAt:'2000-01-01T00:00:00.000Z'}));
+  assert.notEqual(gate(isolated),0);
+  p.checks[0].argv = ['node','-e','process.exit(7)'];
+  const failed = cliRun(inputs(r,p),'verify',{extra:isolated});
+  assert.equal(failed.report.checks[0].exitCode,7);
+  assert.equal(failed.report.outcome,'FAIL');
+  p.checks[0].report = 'junit';
+  p.checks[0].argv = ['node','--test','--test-reporter=junit','--test-reporter-destination={report}','suite.test.cjs'];
+  const tested = cliRun(inputs(r,p),'verify',{extra:isolated});
+  assert.equal(tested.code,0,JSON.stringify(tested.report.checks));
+  assert.equal(tested.report.checks[0].counts.pass,1);
+  p.checks[0].argv = ['node','-e','process.exit(0)','{report}'];
+  assert.notEqual(cliRun(inputs(r,p),'verify',{extra:isolated}).code,0);
+});
+
 test('command validation, version and help use the vstack surface', () => {
   const expectedVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
   const invoke = (...args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });

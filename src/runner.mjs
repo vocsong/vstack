@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { isolatedLaunch } from './isolation.mjs';
 import { spawn } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve as absolutePath, sep } from 'node:path';
@@ -48,28 +49,34 @@ function readReport(path) {
 }
 
 /** Execute an argv check with no shell and capture both output streams in arrival order. */
-export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime, signal: interruption }) {
+export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime, signal: interruption, isolationImage, bundle, base, candidate }) {
   const identity = { id: check.id, kinds: check.kinds, source: 'run' };
   return new Promise(resolve => {
     const started = Date.now();
     const stdoutHash = createHash('sha256'), output = [], stdout = [];
     const parse = parsers.get(check.report);
     let size = 0, problem, detail, settled, timer, killDeadline;
-    let child, reportDir, reportPath, reportSha256, executable, isTestFile;
+    let child, reportDir, reportPath, reportSha256, executable, isTestFile, container;
     try {
       interruption?.throwIfAborted();
       let argv = check.argv;
-      if (argv[0] === 'node' && argv.includes('{npm}')) {
+      if (isolationImage === undefined && argv[0] === 'node' && argv.includes('{npm}')) {
         const npmEntry = resolveNpmCli(cwd);
         argv = argv.map(arg => (arg === '{npm}' ? npmEntry : arg));
       }
       if (argv.some(arg => arg.includes('{report}'))) {
         reportDir = mkdtempSync(join(absolutePath(tmpDir), 'report-'));
         reportPath = join(reportDir, 'report');
-        argv = argv.map(arg => arg.replaceAll('{report}', () => reportPath));
+        if (isolationImage === undefined) argv = argv.map(arg => arg.replaceAll('{report}', () => reportPath));
+      }
+      if (isolationImage !== undefined) {
+        if (process.platform !== 'linux') throw new Error('Linux required');
+        container = isolatedLaunch({isolationImage, bundle, base, candidate, reportPath, argv});
+        argv = [container.command, ...container.args];
+        env = container.env;
       }
       const [command, ...args] = argv;
-      const resolved = command === 'node' ? process.execPath : resolveExecutable(command, cwd, env);
+      const resolved = container?.command ?? (command === 'node' ? process.execPath : resolveExecutable(command, cwd, env));
       executable = { argv0: check.argv[0], resolved };
       if (resolved === process.execPath && args.includes('--test')) {
         isTestFile = name => {
@@ -136,6 +143,7 @@ export function executeCheck(check, { cwd, tmpDir, logsDir, env, runtime, signal
       if (problem || settled) return;
       problem = reason;
       child.kill('SIGKILL');
+      container?.stop();
       killDeadline = setTimeout(() => {
         child.stdout.destroy(); child.stderr.destroy(); child.unref(); finish('ERROR', null, null);
       }, 1000);

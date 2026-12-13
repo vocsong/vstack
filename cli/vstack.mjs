@@ -16,7 +16,7 @@ import { version } from '../src/verify.mjs';
 const usage = `vstack ${version} — AEVF verification engine
   vstack plan|verify|gate --workspace PATH --base SHA --candidate SHA
     [--task FILE --task-sha256 HASH] [--policy-from-base PATH | --policy FILE --policy-sha256 HASH] [--available a,b]
-  verify and gate also accept [--attestations FILE]... [--carry FILE]... [--runner-key FILE --runner-key-id ID]
+  verify and gate also accept [--attestations FILE]... [--carry FILE]... [--runner-key FILE --runner-key-id ID] [--isolation-image sha256:ID]
   verify also accepts [--logs DIR]; gate does not run checks.
   vstack attest --type TYPE --key FILE --key-id ID --base SHA --candidate SHA --patch-id ID
     --policy-sha256 HASH --task-sha256 HASH [type-specific flags; evidence accepts --counts JSON]
