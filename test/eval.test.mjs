@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { ingestRun, ingestRuns, tasksDigest } from '../src/eval/ingest.mjs';
+import { sha256 } from '../src/policy.mjs';
 
 const cliPath = fileURLToPath(new URL('../cli/vstack.mjs', import.meta.url));
 const ref = c => `sha256:${c.repeat(64)}`;
@@ -148,4 +149,67 @@ test('VS-T14: context-profile and skill runs stay separate, are counted once and
   const out = JSON.parse(both.stdout);
   assert.equal(out.reasons.filter(r => r.code === 'INVALID_INPUT').length, 2);
   assert.equal(out.runs.length, 1, 'the readable run is still ingested');
+});
+
+test('DI4: a real context benchmark record from Vocs Code ingests cleanly, and its pins hold', () => {
+  // The unmodified output of Vocs Code's benchmark runner; test/fixtures/eval/README.md says where
+  // it came from. What the test expects of it is written here, not read back from the record, so
+  // another record in its place fails.
+  const file = fileURLToPath(new URL('./fixtures/eval/vocs-code-context-benchmark.eval-run.json', import.meta.url));
+  const bytes = readFileSync(file);
+  assert.equal(sha256(bytes), '9974fb35d5f56f0f0083118b07e9b019aa19ba69fac8d97daa4f64feab0f3d4b', 'the fixture is the file the README describes');
+  const record = JSON.parse(bytes.toString('utf8'));
+  const id = 'ctx-m2-baseline.66139d573c5c.7bb363b9';
+  const trials = 6;
+  // The pins a controller would hold: Vocs Code's graders, its task suite and the three planned tasks.
+  const pins = {
+    graderDigest: 'sha256:a02586ebfd6af0a58a339e007b27ec2d323c87e8adbd414c69ba132e53ef935e',
+    suiteDigest: 'sha256:a725b3a097daf91ed67998fd9bcfff5df0d7cba9344845625c114b59064829da',
+    tasksDigest: tasksDigest(['read-and-report', 'read-then-edit', 'write-new-file']),
+  };
+
+  // As declared.
+  const declared = ingestRun(record, 'fixture');
+  assert.equal(declared.outcome, 'ACCEPTED');
+  assert.deepEqual(declared.reasons, []);
+  assert.equal(declared.id, id);
+  assert.deepEqual(declared.trust, { grader: 'declared', suite: 'declared', tasks: 'declared', liveApproval: 'not-needed' });
+
+  // One pinned baseline profile: a measurement of the native context, not a comparison.
+  assert.equal(declared.variable.kind, 'context-profile');
+  assert.equal(declared.comparison, null);
+  assert.equal(declared.profiles.length, 1);
+  const [baseline] = declared.profiles;
+  assert.deepEqual({ role: baseline.role, attempted: baseline.attempted, passed: baseline.passed, passRate: baseline.passRate, meetsThreshold: baseline.meetsThreshold },
+    { role: 'baseline', attempted: trials, passed: trials, passRate: 1, meetsThreshold: true });
+
+  // The producer leaves out what it did not measure: its scripted provider's token counts are
+  // synthetic, so only the request count and the elapsed time are there.
+  const { modelCalls, elapsedMs, ...unmeasured } = baseline.usage;
+  assert.deepEqual(Object.keys(unmeasured).sort(), ['cachedTokens', 'inputTokens', 'interventions', 'outputTokens', 'toolCalls']);
+  for (const [key, value] of Object.entries(unmeasured)) assert.deepEqual(value, { measured: 0, unavailable: trials }, key);
+  assert.equal(modelCalls.measured, trials);
+  assert.equal(elapsedMs.measured, trials);
+  assert.equal(record.live.calls, false);
+
+  // With the controller's pins, and with each one wrong in turn.
+  const pinned = ingestRun(record, 'fixture', pins);
+  assert.equal(pinned.outcome, 'ACCEPTED');
+  assert.deepEqual(pinned.trust, { grader: 'pinned', suite: 'pinned', tasks: 'pinned', liveApproval: 'not-needed' });
+  assert.deepEqual(codes(ingestRun(record, 'fixture', { ...pins, graderDigest: ref('0') })), ['UNTRUSTED_GRADER']);
+  assert.deepEqual(codes(ingestRun(record, 'fixture', { ...pins, suiteDigest: ref('0') })), ['UNTRUSTED_SUITE']);
+  assert.deepEqual(codes(ingestRun(record, 'fixture', { ...pins, tasksDigest: tasksDigest(['read-and-report']) })), ['UNTRUSTED_PLAN']);
+
+  // Through the CLI, as a controller runs it: with its pins, and with a wrong one.
+  const flags = ['--grader-digest', pins.graderDigest, '--suite-digest', pins.suiteDigest, '--tasks-digest', pins.tasksDigest];
+  const cli = spawnSync(process.execPath, [cliPath, 'eval', '--run', file, ...flags], { encoding: 'utf8' });
+  assert.equal(cli.status, 0, cli.stderr);
+  const report = JSON.parse(cli.stdout);
+  assert.equal(report.outcome, 'ACCEPTED');
+  assert.equal(report.runs[0].id, id);
+  assert.deepEqual(report.runs[0].trust, pinned.trust);
+  assert.equal(report.promotion, 'none');
+  const refused = spawnSync(process.execPath, [cliPath, 'eval', '--run', file, ...flags.slice(0, 5), tasksDigest(['read-and-report'])], { encoding: 'utf8' });
+  assert.equal(refused.status, 2);
+  assert.deepEqual(JSON.parse(refused.stdout).reasons.map(r => r.code), ['UNTRUSTED_PLAN']);
 });

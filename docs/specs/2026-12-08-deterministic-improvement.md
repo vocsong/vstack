@@ -1,6 +1,6 @@
 # Deterministic engineering and continuous improvement
 
-Status: VS0 to VS2 implemented, VS3 schema and ingest built with its producer pending (sections 14 and 15) · proposed 2026-12-08 · split out of the Vocs Ecosystem master specification v0.3.0 (its
+Status: VS0 to VS2 implemented; VS3 schema and ingest built, and a first real record from Vocs Code ingests (sections 14 and 15) · proposed 2026-12-08 · split out of the Vocs Ecosystem master specification v0.3.0 (its
 Appendix V) and checked against vstack 0.3.0 at `b5cb3bf` · amendments in
 [section 12](#12-review-amendments), plan in [section 13](#13-implementation-plan) · tracked in
 [vstack · Issue 30](https://github.com/vocsong/vstack/issues/30)
@@ -242,10 +242,10 @@ waits for a producer. Stages VS4 and VS5 get their own slices when DI3 has shipp
 - [x] DI1 Baseline — [section 14](#14-baseline-vs0)
 - [x] DI2 `vstack audit` and `vstack recommend` — [section 15](#15-as-built-vs1-to-vs3)
 - [x] DI3 Control records and `vstack ratchet` — [section 15](#15-as-built-vs1-to-vs3)
-- [ ] DI4 Shared evaluation record and `vstack eval` ingest — the schema and ingest are built and
-  tested on synthetic records ([section 15](#15-as-built-vs1-to-vs3)). Ingesting a record from the
-  real producer, CE3, waits for it ([VocsCode · Issue 942](https://github.com/vocsong/VocsCode/issues/942));
-  tick this when one ingests cleanly.
+- [x] DI4 Shared evaluation record and `vstack eval` ingest — [section 15](#15-as-built-vs1-to-vs3).
+  A record from the real producer, Vocs Code's context benchmark runner (CE3,
+  [VocsCode · PR 956](https://github.com/vocsong/VocsCode/pull/956)), ingests cleanly: as declared,
+  with trusted pins, and through the CLI.
 
 ## 14. Baseline (VS0)
 
@@ -304,7 +304,7 @@ Operator documentation is [docs/improvement.md](../improvement.md).
 | Control record, `vstack controls list`, `diff`, `prove` | `schemas/control.schema.json`, `src/controls/registry.mjs`, `src/commands/controls.mjs` | VS-T03, VS-T04, VS-T07 in `test/audit.test.mjs`, `test/controls.test.mjs`, `test/ratchet.test.mjs` |
 | `vstack ratchet`, baseline, findings and report | `schemas/ratchet-*.schema.json`, `src/ratchet/baseline.mjs`, `src/ratchet/compare.mjs`, `src/commands/ratchet.mjs` | VS-T05 to VS-T07 in `test/ratchet.test.mjs` |
 | Static-budget port (A09) | `src/ratchet/static-budget.mjs`, `vstack ratchet adapt`, fixture `test/fixtures/ratchet/static-budget.json` | `test/ratchet.test.mjs` |
-| Evaluation record, `vstack eval` | `schemas/eval-run.schema.json`, `src/eval/ingest.mjs`, `src/commands/eval.mjs` | VS-T08, VS-T14 in `test/eval.test.mjs` |
+| Evaluation record, `vstack eval` | `schemas/eval-run.schema.json`, `src/eval/ingest.mjs`, `src/commands/eval.mjs`; a real Vocs Code record at `test/fixtures/eval/` | VS-T08, VS-T14 and the DI4 real-record case in `test/eval.test.mjs` |
 
 Decisions taken while building, within the settled scope:
 
@@ -356,7 +356,7 @@ Decisions taken while building, within the settled scope:
   (exit 2), so one replay cannot be relabeled as the proof of another control on the same check.
 - **`vstack eval` only ingests.** It blocks a run in any of these cases:
   - its profiles differ in more than the variable under test;
-  - it is graded by the system under test;
+  - it declares that its grader is not independent of the system under test;
   - it made live calls but declares no route, approval or budget;
   - it skipped a planned task, ran an unplanned one, or has a missing or duplicate trial;
   - its grader, suite or task list does not match a trusted `--grader-digest`, `--suite-digest`
@@ -366,9 +366,18 @@ Decisions taken while building, within the settled scope:
   and live approval are reported as `declared`: ingest checks that they are there, not that they are
   genuine. Runs are never pooled, and `promotion` is always `none`.
 
-Not built here, and left for a later slice: ingesting a real CE3 record (DI4). The proof inputs
-(findings files and replay output) come from a trusted runner and are not signed; signing them
-is also left for later. In the same way, an eval-run record's grader, suite and live approval are
-declarations. Digest pins bind them to values the controller trusts, but vstack does not
-establish who graded a run or who approved its spend. Domain maturity counts only a rule's
-`require` list, not checks the planner adds by risk level, so it can understate a domain.
+The first real producer is Vocs Code's context benchmark runner. Its record is one experiment with
+a single pinned baseline profile, so ingest reports a measurement and no comparison. It leaves token
+counts out, because its scripted provider's numbers are synthetic, and reports only the provider's
+request count and elapsed time; ingest shows the token fields as unavailable. `ACCEPTED` for that
+record means it is well formed, complete against its own plan and consistent with the caller's
+pins. It does not show who graded the run. A comparison of two context profiles from that producer
+is still to come.
+
+Not built here, and left for a later slice: the proof inputs (findings files and replay output)
+come from a trusted runner and are not signed; signing them is left for later. In the same way, an
+eval-run record's grader, suite, task list and live approval are declarations. Digest pins bind
+the grader, the suite and the task list to values the controller trusts; live approval has no
+pin. vstack does not establish who graded a run or who approved its spend. Domain maturity counts
+only a rule's `require` list, not checks the planner adds by risk level, so it can understate a
+domain.
